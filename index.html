@@ -16377,5 +16377,185 @@ let Na=P.useMemo(()=>{var __ALL__=[].concat(I||[],__CHK_IMGS__||[],__CHK_PAST_EV
 })();
 </script>
 
+
+<!-- V13: SOLO 2 ARREGLOS - 1) Precios completos y que sí cambien en todos los celulares 2) Puente: compra de cualquier celular llega a Pendientes con aviso. No toca nada más. -->
+<script id="checktiva-fix-v13-precios-puente">
+(function(){
+  if(window.__checktivaV13) return;
+  window.__checktivaV13 = true;
+  function _fmt(n){ try{ return Number(n).toLocaleString('es-CO'); }catch(e){ return String(n); } }
+  function _parsePrecio(txt){ var s=String(txt==null?'':txt).replace(/[^0-9]/g,''); if(!s) return 0; return parseInt(s,10); }
+  // 1A) Mostrar $280.000 no $280k: reescribir los textos "$280k" que pone el código viejo
+  function _fixDisplayK(){
+    try{
+      var walker=document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
+      var nodos=[]; var nd; while(nd=walker.nextNode()){ if(nd.nodeValue && nd.nodeValue.indexOf('$')!==-1 && /k\b/i.test(nd.nodeValue)) nodos.push(nd); }
+      nodos.forEach(function(n){
+        try{
+          var nv=n.nodeValue.replace(/\$\s*([0-9]+(?:[\.,][0-9]+)?)\s*k\b/gi, function(m,num){ var v=parseFloat(String(num).replace(',','.')); if(isNaN(v)) return m; return '$'+_fmt(Math.round(v*1000)); });
+          if(nv!==n.nodeValue) n.nodeValue=nv;
+        }catch(e){}
+      });
+    }catch(e){}
+  }
+  // 1B) Precios del admin: lo que pones en el editor de categorías sí queda en el evento y sí viaja a los demás celulares
+  function _getProt(){ try{ return JSON.parse(localStorage.getItem('checktiva_precios_admin_evento')||'{}')||{}; }catch(e){ return {}; } }
+  function _getEvs(){ try{ var a=JSON.parse(localStorage.getItem('checking_events')||'[]'); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
+  function _saveEvs(evs){ try{ localStorage.setItem('checking_events', JSON.stringify(evs)); }catch(e){} }
+  function _mergeProt(){
+    try{
+      var prot=_getProt(); if(!prot||Object.keys(prot).length===0) return;
+      var evs=_getEvs(); var changed=false;
+      evs.forEach(function(ev){
+        var pid=String(ev.id||''); var p=prot[pid]; if(!p) return;
+        var lista=p.localidades||p.categories||p.ticketCategories||null;
+        if(Array.isArray(lista)&&lista.length>0){
+          var nuevas=lista.map(function(c){
+            var pr=_parsePrecio(c.price);
+            return {id:c.id||c.origId||('cat_'+String(c.name||'').toLowerCase().replace(/[^a-z0-9]+/g,'')), name:c.name||'General', price:pr, stock:Number(c.stock)||100, desc:c.desc||'Acceso', color:c.color||'#FFFFFF', badge:c.badge||''};
+          });
+          if(JSON.stringify(ev.ticketCategories||[])!==JSON.stringify(nuevas)){
+            ev.ticketCategories=nuevas;
+            var gen=null; for(var i=0;i<nuevas.length;i++){ if(String(nuevas[i].id).toLowerCase().indexOf('general')!==-1){ gen=nuevas[i]; break; } }
+            if(!gen) gen=nuevas[0];
+            if(gen) ev.price=gen.price;
+            ev.updatedAt=new Date().toISOString(); changed=true;
+          }
+        }
+      });
+      if(changed){ _saveEvs(evs); _pushEvs(evs); }
+    }catch(e){}
+  }
+  function _pushEvs(evs){
+    try{
+      var ligero=(evs||[]).slice(0,30).map(function(ev){
+        var c={}; ['id','title','category','location','venue','address','date','dateISO','day','time','price','stock','sold','description','color','updatedAt'].forEach(function(f){ if(ev[f]!==undefined) c[f]=ev[f]; });
+        if(Array.isArray(ev.ticketCategories)) c.ticketCategories=ev.ticketCategories.map(function(tc){ return {id:tc.id,name:tc.name,price:tc.price,stock:tc.stock,desc:tc.desc,color:tc.color,badge:tc.badge}; });
+        if(typeof ev.image==='string'&&ev.image.indexOf('http')===0) c.image=ev.image;
+        return c;
+      });
+      fetch('https://mantledb.sh/v2/checktiva-netlify-2026-777/checktiva-db-todo').then(function(r){ return r.json(); }).then(function(data){
+        var cur=data||{}; var mapa={}; (cur.eventos||[]).forEach(function(e){ mapa[String(e.id)]=e; });
+        ligero.forEach(function(e){ mapa[String(e.id)]=e; });
+        var merged=Object.keys(mapa).map(function(k){ return mapa[k]; }).slice(0,30);
+        var payload={cuentas:cur.cuentas||[],ordenes:cur.ordenes||[],boletas:cur.boletas||[],eventos:merged,updatedAt:new Date().toISOString()};
+        return fetch('https://mantledb.sh/v2/checktiva-netlify-2026-777/checktiva-db-todo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}).catch(function(){});
+      }).catch(function(){});
+    }catch(e){}
+  }
+  function _pullEvs(){
+    try{
+      if(typeof navigator!=='undefined'&&navigator.onLine===false) return;
+      fetch('https://mantledb.sh/v2/checktiva-netlify-2026-777/checktiva-db-todo').then(function(r){ return r.json(); }).then(function(data){
+        if(!data||!Array.isArray(data.eventos)||data.eventos.length===0) return;
+        var local=_getEvs(); var mapa={}; local.forEach(function(e){ mapa[String(e.id)]=e; });
+        var changed=false;
+        data.eventos.forEach(function(nube){
+          var id=String(nube.id); var loc=mapa[id];
+          if(!loc){ mapa[id]=nube; changed=true; return; }
+          if(JSON.stringify(nube.ticketCategories||[])!==JSON.stringify(loc.ticketCategories||[])){
+            var nt=new Date(nube.updatedAt||0).getTime(); var lt=new Date(loc.updatedAt||0).getTime();
+            if(nt>=lt || !loc.updatedAt){ mapa[id]=Object.assign({}, loc, nube); changed=true; }
+          }
+        });
+        if(changed){ _saveEvs(Object.keys(mapa).map(function(k){ return mapa[k]; })); }
+      }).catch(function(){});
+    }catch(e){}
+  }
+  // 2) PUENTE: compra de cualquier celular llega a Pendientes con aviso
+  var _lastPend={};
+  function _pendIds(){
+    try{ var orders=JSON.parse(localStorage.getItem('checking_orders')||'[]'); var ids={}; orders.forEach(function(o){ var s=String(o.status||o.estado||'').toLowerCase(); var isPend=s.indexOf('pendiente')!==-1||s.indexOf('pending')!==-1||!o.qrGenerated; if(isPend) ids[String(o.id||o.orderId||'')]=true; }); return ids; }catch(e){ return {}; }
+  }
+  function _notif(n){
+    try{
+      var ex=document.getElementById('checktiva-puente-notif'); if(ex) ex.remove();
+      var div=document.createElement('div'); div.id='checktiva-puente-notif';
+      div.style.cssText='position:fixed;top:12px;left:12px;right:12px;z-index:1000000;background:#FFD700;color:#000;border-radius:16px;padding:14px 16px;font-weight:900;font-size:13px;box-shadow:0 10px 40px rgba(0,0,0,0.6);cursor:pointer;text-align:center';
+      div.textContent='🌉 Puente: '+n+' compra(s) nueva(s) en Pendientes • Toca para validar';
+      div.onclick=function(){ try{ div.remove(); }catch(e){} var b=document.getElementById('btn-puente-barrita'); if(b) b.click(); else if(window.checktivaAbrirPuenteAdmin) window.checktivaAbrirPuenteAdmin(); };
+      document.body.appendChild(div);
+      setTimeout(function(){ try{ div.remove(); }catch(e){} }, 9000);
+      try{ if(navigator.vibrate) navigator.vibrate([200,100,200]); }catch(e){}
+    }catch(e){}
+  }
+  function _checkNuevos(){
+    try{
+      var ahora=_pendIds(); var nuevos=0; for(var k in ahora){ if(!_lastPend[k]) nuevos++; }
+      if(nuevos>0 && Object.keys(_lastPend).length>0){
+        var esAdmin=false; try{ esAdmin=localStorage.getItem('checking_admin')==='true'||localStorage.getItem('checking_isAdmin')==='true'; }catch(e){}
+        if(esAdmin) _notif(nuevos);
+      }
+      _lastPend=ahora;
+    }catch(e){}
+  }
+  function _pushOrders(){
+    try{
+      var orders=JSON.parse(localStorage.getItem('checking_orders')||'[]');
+      var ligero=orders.slice(0,300).map(function(o){
+        var c={}; for(var kk in o){ if(kk!=='comprobanteData'&&kk!=='comprobanteName'&&kk!=='comprobante'&&kk!=='fotoComprobante') c[kk]=o[kk]; }
+        if(Array.isArray(c.tickets)) c.tickets.forEach(function(t){ if(!t.status) t.status='pendiente'; });
+        if(!c.status && Array.isArray(c.tickets) && c.tickets.some(function(t){ return String(t.status||'').indexOf('pendiente')!==-1; })) c.status='pendiente';
+        return c;
+      });
+      try{
+        fetch('https://mantledb.sh/v2/checktiva-netlify-2026-777/checktiva-db-todo').then(function(r){ return r.json(); }).then(function(data){
+          var cur=data||{}; var payload={cuentas:cur.cuentas||[],ordenes:ligero,boletas:cur.boletas||[],eventos:cur.eventos||[],updatedAt:new Date().toISOString()};
+          return fetch('https://mantledb.sh/v2/checktiva-netlify-2026-777/checktiva-db-todo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}).catch(function(){});
+        }).catch(function(){});
+      }catch(e){}
+      try{ fetch('https://kvdb.io/checktiva-puente-2026-777/orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(ligero)}).catch(function(){}); }catch(e){}
+      try{
+        var SUP_URL='https://ypjwzddddlinnrmtlgki.supabase.co'; var SUP_KEY='sb_publishable_4zZ67hdGWK_HspMthhtPKg_ZuwbSvCD';
+        ligero.slice(-5).forEach(function(o){ try{ fetch(SUP_URL+'/rest/v1/orders',{method:'POST',headers:{'apikey':SUP_KEY,'Authorization':'Bearer '+SUP_KEY,'Content-Type':'application/json','Prefer':'resolution=merge-duplicates'},body:JSON.stringify({id:String(o.id||o.orderId),payload:o,created_at:o.createdAt||new Date().toISOString()})}).catch(function(){}); }catch(e){} });
+      }catch(e){}
+      try{ if(window.checktivaPuenteSyncInternet) window.checktivaPuenteSyncInternet(); }catch(e){}
+    }catch(e){}
+  }
+  function _pullOrders(){
+    try{
+      if(typeof navigator!=='undefined'&&navigator.onLine===false) return;
+      fetch('https://mantledb.sh/v2/checktiva-netlify-2026-777/checktiva-db-todo').then(function(r){ return r.json(); }).then(function(data){
+        if(!data||!Array.isArray(data.ordenes)) return;
+        var local=JSON.parse(localStorage.getItem('checking_orders')||'[]');
+        var mapa={}; local.forEach(function(o){ mapa[String(o.id||o.orderId)]=o; });
+        var changed=false;
+        data.ordenes.forEach(function(nube){
+          var id=String(nube.id||nube.orderId); if(!mapa[id]){ mapa[id]=nube; changed=true; return; }
+          var loc=mapa[id];
+          var nv=String(nube.status||'').indexOf('validado')!==-1||String(nube.status||'').indexOf('pagado')!==-1||!!nube.qrGenerated;
+          var lv=String(loc.status||'').indexOf('validado')!==-1||String(loc.status||'').indexOf('pagado')!==-1||!!loc.qrGenerated;
+          if(nv&&!lv){ mapa[id]=nube; changed=true; }
+        });
+        if(changed){ try{ localStorage.setItem('checking_orders', JSON.stringify(Object.keys(mapa).map(function(k){ return mapa[k]; }))); }catch(e){} _checkNuevos(); }
+      }).catch(function(){});
+    }catch(e){}
+  }
+  try{
+    if(!window.__checktivaV13Intercept){
+      window.__checktivaV13Intercept=true;
+      var orig=localStorage.setItem.bind(localStorage);
+      localStorage.setItem=function(k,v){
+        var res=orig(k,v);
+        try{
+          if(k==='checking_orders'){ setTimeout(function(){ _pushOrders(); },200); setTimeout(function(){ _checkNuevos(); },400); }
+          if(k==='checking_events'){ setTimeout(function(){ _mergeProt(); },200); }
+        }catch(e){}
+        return res;
+      };
+    }
+  }catch(e){}
+  _lastPend=_pendIds();
+  setInterval(function(){ _fixDisplayK(); }, 800);
+  setInterval(function(){ _mergeProt(); }, 2000);
+  setInterval(function(){ _pullEvs(); }, 4000);
+  setInterval(function(){ _pullOrders(); _checkNuevos(); }, 3000);
+  setInterval(function(){ _pushOrders(); }, 15000);
+  setTimeout(function(){ _fixDisplayK(); _mergeProt(); _pullEvs(); _checkNuevos(); }, 800);
+  setTimeout(function(){ _fixDisplayK(); }, 2500);
+  console.log('V13: solo precios completos + Puente con aviso, nada más');
+})();
+</script>
+
 </body>
 </html>
