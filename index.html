@@ -10903,190 +10903,6 @@ let Na=P.useMemo(()=>{var __ALL__=[].concat(I||[],__CHK_IMGS__||[],__CHK_PAST_EV
 
 </script>
 
-<!-- FIX PUBLICO: Eventos del admin visibles para TODO el mundo. Antes cada celular guardaba sus eventos solo en su localStorage, por eso a otros no les aparecian. Ahora el admin sube sus eventos a una nube publica y todos los visitantes los descargan. NO toca precios, pagos, cuentas ni colores. -->
-<script id="checktiva-eventos-publicos-v1">
-(function(){
-  try{
-    var NS = 'checktiva-netlify-2026-777';
-    var URL_NUBE = 'https://mantledb.sh/v2/' + NS + '/eventos-publicos';
-    var KEY_PUSH = 'checking_public_last_push_json';
-    var KEY_PULL = 'checking_public_last_updated';
-
-    function esAdmin(){
-      try{ return localStorage.getItem('checking_admin') === 'true' || localStorage.getItem('checking_isAdmin') === 'true'; }catch(e){ return false; }
-    }
-    function imagenPorCategoria(cat){
-      var c = String(cat || '').toLowerCase();
-      if(c.indexOf('fiesta') !== -1) return 'https://images.unsplash.com/photo-1533174072545-7a4b6ad7a6c3?q=80&w=800&auto=format&fit=crop';
-      if(c.indexOf('teatro') !== -1) return 'https://images.unsplash.com/photo-1507924538820-ede94a04019d?q=80&w=800&auto=format&fit=crop';
-      if(c.indexOf('deporte') !== -1) return 'https://images.unsplash.com/photo-1461896836934-ffe607ba8211?q=80&w=800&auto=format&fit=crop';
-      if(c.indexOf('tech') !== -1 || c.indexOf('conferencia') !== -1) return 'https://images.unsplash.com/photo-1540575467063-178a50c2df87?q=80&w=800&auto=format&fit=crop';
-      return 'https://images.unsplash.com/photo-1470229722913-7c0e2dbbafd3?q=80&w=800&auto=format&fit=crop';
-    }
-    function esUrlHttp(s){ return typeof s === 'string' && (s.indexOf('http://') === 0 || s.indexOf('https://') === 0); }
-    function hacerLigero(evs){
-      var out = [];
-      for(var i=0;i<evs.length;i++){
-        var ev = evs[i]; if(!ev) continue;
-        var imgUrl = '';
-        try{
-          if(esUrlHttp(ev.image)) imgUrl = ev.image;
-          else if(ev.images && ev.images[0] && esUrlHttp(ev.images[0].data)) imgUrl = ev.images[0].data;
-          else if(ev.images && ev.images[0] && typeof ev.images[0].data === 'string' && ev.images[0].data.length < 20000) imgUrl = ev.images[0].data;
-        }catch(e){}
-        if(!imgUrl) imgUrl = imagenPorCategoria(ev.category);
-        // Copiar solo campos que usa la app, sin fotos pesadas en base64
-        var copia = {};
-        copia.id = ev.id;
-        copia.title = ev.title;
-        copia.category = ev.category;
-        copia.location = ev.location;
-        copia.venue = ev.venue;
-        copia.address = ev.address;
-        copia.date = ev.date;
-        copia.dateISO = ev.dateISO;
-        copia.day = ev.day;
-        copia.time = ev.time;
-        copia.price = ev.price;
-        copia.stock = ev.stock;
-        copia.sold = ev.sold || 0;
-        copia.description = typeof ev.description === 'string' ? ev.description.slice(0, 500) : ev.description;
-        copia.color = ev.color;
-        copia.status = ev.status;
-        copia.active = ev.active;
-        copia.image = imgUrl;
-        copia.images = [{id: String(ev.id) + '-0', data: imgUrl, name: 'portada.jpg', size: 200000}];
-        // Categorias / localidades con precio real que el admin modifico - SE RESPETAN TAL CUAL
-        if(Array.isArray(ev.ticketCategories)){
-          copia.ticketCategories = ev.ticketCategories.map(function(tc){
-            return {id: tc.id, name: tc.name, price: tc.price, stock: tc.stock, desc: tc.desc, color: tc.color, badge: tc.badge};
-          });
-        }
-        // Otros campos que la app pueda usar, sin imagenes pesadas
-        if(ev.featured !== undefined) copia.featured = ev.featured;
-        if(ev.createdAt) copia.createdAt = ev.createdAt;
-        out.push(copia);
-      }
-      // Limitar a 30 eventos para no superar 64KB de la nube
-      return out.slice(0, 30);
-    }
-
-    var badgeEl = null;
-    function mostrarBadge(texto){
-      try{
-        if(!esAdmin()) return;
-        if(!badgeEl){
-          badgeEl = document.createElement('div');
-          badgeEl.id = 'checktiva-public-badge';
-          badgeEl.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:9999;background:#8B6914;color:#000;font-family:system-ui,sans-serif;font-size:11px;font-weight:700;padding:8px 12px;border-radius:999px;box-shadow:0 4px 20px rgba(0,0,0,.5);display:none;';
-          document.body.appendChild(badgeEl);
-        }
-        badgeEl.textContent = texto;
-        badgeEl.style.display = 'block';
-        clearTimeout(badgeEl._t);
-        badgeEl._t = setTimeout(function(){ try{ badgeEl.style.display = 'none'; }catch(e){} }, 4500);
-      }catch(e){}
-    }
-
-    function subir(){
-      if(!esAdmin()) return;
-      try{
-        var raw = localStorage.getItem('checking_events');
-        if(!raw) return;
-        var evs = JSON.parse(raw);
-        if(!Array.isArray(evs) || evs.length === 0) return;
-        var ligero = hacerLigero(evs);
-        var ligeroJson = JSON.stringify(ligero);
-        // FIX: comparar solo los eventos, sin Date.now. Antes el payload incluia
-        // Date.now() y nunca coincidia, asi que subia cada 8s con updatedAt nuevo
-        // y los visitantes se recargaban cada 8s como locos. Ahora solo sube si
-        // los eventos realmente cambiaron.
-        try{ if(localStorage.getItem(KEY_PUSH) === ligeroJson) return; }catch(e){}
-        var payload = {updatedAt: Date.now(), eventos: ligero};
-        var json = JSON.stringify(payload);
-        fetch(URL_NUBE, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: json})
-          .then(function(r){ if(!r.ok) throw new Error('nube ' + r.status); return r.json(); })
-          .then(function(){
-            try{ localStorage.setItem(KEY_PUSH, ligeroJson); }catch(e){}
-            mostrarBadge('✓ Eventos públicos para todos');
-          })
-          .catch(function(){});
-      }catch(e){}
-    }
-
-    function bajar(){
-      try{
-        fetch(URL_NUBE, {method: 'GET'})
-          .then(function(r){ if(!r.ok) throw new Error('nube ' + r.status); return r.json(); })
-          .then(function(data){
-            var evs = data && data.eventos;
-            if(!Array.isArray(evs) || evs.length === 0) return;
-            var updated = data.updatedAt || 0;
-            var ultimo = null;
-            try{ ultimo = localStorage.getItem(KEY_PULL); }catch(e){}
-            if(String(updated) === String(ultimo)) return;
-            if(!esAdmin()){
-              // FIX: nunca recargar solo. Guardar eventos nuevos y mostrar boton
-              // manual dorado. La pagina abre directo y deja usarla; el usuario
-              // toca Actualizar 1 vez cuando quiera ver los eventos nuevos.
-              try{
-                localStorage.setItem('checking_events', JSON.stringify(evs));
-                localStorage.setItem(KEY_PULL, String(updated));
-                if(!document.getElementById('checktiva-sync-actualizar-btn')){
-                  var _b = document.createElement('button');
-                  _b.id = 'checktiva-sync-actualizar-btn';
-                  _b.type = 'button';
-                  _b.textContent = '↻ Hay cuentas / validaciones nuevas — Toca para actualizar';
-                  _b.style.cssText = 'position:fixed;left:12px;right:12px;bottom:12px;z-index:999999;background:#FFD700;color:#000;border:none;border-radius:999px;padding:14px 16px;font-weight:900;font-size:13px;box-shadow:0 10px 40px rgba(0,0,0,0.6);cursor:pointer;';
-                  _b.addEventListener('click', function(){ try{ location.reload(); }catch(e){} });
-                  document.body.appendChild(_b);
-                }
-              }catch(e){}
-            } else {
-              // Admin: solo agregar los que falten, NUNCA borrar los locales con foto completa
-              try{
-                var raw = localStorage.getItem('checking_events');
-                var local = raw ? JSON.parse(raw) : [];
-                var ids = {};
-                local.forEach(function(x){ if(x) ids[String(x.id)] = true; });
-                var faltan = evs.filter(function(x){ return x && !ids[String(x.id)]; });
-                if(faltan.length > 0){
-                  var mezclado = local.concat(faltan);
-                  localStorage.setItem('checking_events', JSON.stringify(mezclado));
-                }
-                localStorage.setItem(KEY_PULL, String(updated));
-              }catch(e){}
-            }
-          })
-          .catch(function(){});
-      }catch(e){}
-    }
-
-    // Al hacer clic en Publicar / Actualizar / Guardar, subir a la nube poco después
-    document.addEventListener('click', function(e){
-      try{
-        var b = e.target && e.target.closest ? e.target.closest('button') : null;
-        if(!b) return;
-        var txt = String(b.textContent || '').toLowerCase();
-        if(txt.indexOf('publicar') !== -1 || txt.indexOf('actualizar evento') !== -1 || txt.indexOf('guardar') !== -1 || txt.indexOf('crear evento') !== -1){
-          setTimeout(subir, 900);
-          setTimeout(subir, 2500);
-        }
-      }catch(err){}
-    }, true);
-
-    // Al cargar: bajar para visitantes, subir si es admin
-    setTimeout(bajar, 700);
-    setTimeout(function(){ if(esAdmin()) subir(); }, 1600);
-    // Revisar cada 8 segundos: si el admin publicó algo nuevo, todos lo ven pronto
-    setInterval(function(){ bajar(); if(esAdmin()) subir(); }, 8000);
-    window.addEventListener('storage', function(ev){
-      if(ev && ev.key === 'checking_events' && esAdmin()) setTimeout(subir, 600);
-    });
-  }catch(e){}
-})();
-</script>
-
 <!-- CHECKTIVA PASO 2: Continuar a pago SIEMPRE pasa a Paso 3. No frena el clic, solo reintenta si React no pasó. No toca nada más. -->
 <script id="checktiva-paso2-continuar-siempre-v1">
 (function(){
@@ -11229,10 +11045,36 @@ let Na=P.useMemo(()=>{var __ALL__=[].concat(I||[],__CHK_IMGS__||[],__CHK_PAST_EV
     }catch(e){}
     return 0;
   }
+  function _leerTotalPantalla(checkout){
+    try{
+      var spans = checkout.querySelectorAll('span');
+      for(var i=0;i<spans.length;i++){
+        var tx = (spans[i].textContent || '').trim();
+        if(tx.indexOf('Total a enviar') === 0){
+          var cont = spans[i].parentElement;
+          var m = cont ? cont.querySelector('span:last-child') : null;
+          var v = m ? _parseMonto(m.textContent || '') : 0;
+          if(v > 0) return v;
+        }
+      }
+      // Fallback: buscar en todo el checkout un $X COP despues de Total
+      var txtAll = checkout.textContent || '';
+      var mm = txtAll.match(/Total a enviar[^$]*\$\s*([0-9][0-9\.,]*)/);
+      if(mm) { var v2 = _parseMonto(mm[1]); if(v2>0) return v2; }
+    }catch(e){}
+    return 0;
+  }
   function _calcularExacto(checkout){
     var sub = _leerSubtotal(checkout);
     var num = _contarTitulares(checkout, sub);
     if(num <= 0) num = 1;
+    // V20 FIX PAGAR: el Total que se ve en pantalla manda. Antes se recalculaba desde titulares y daba un numero distinto al que veia el usuario, por eso aunque escribia el total de pantalla el boton quedaba bloqueado y al darle Pagar no hacia nada.
+    try{
+      var totalPantalla = _leerTotalPantalla(checkout);
+      if(totalPantalla > 0){
+        return {exacto: totalPantalla, num: num, sub: sub};
+      }
+    }catch(e){}
     // Si no hay localidad elegida todavia, el exacto es el Subtotal que ya muestra React (sin sumarle nada).
     // En cuanto se elige en Paso 2, el exacto es la suma de lo elegido por cada titular.
     var haySeleccion = (window.__checktivaLocalidadExplicita === true) ||
@@ -12169,10 +12011,36 @@ let Na=P.useMemo(()=>{var __ALL__=[].concat(I||[],__CHK_IMGS__||[],__CHK_PAST_EV
     }catch(e){}
     return null;
   }
+  function _leerTotalPantalla(checkout){
+    try{
+      var spans = checkout.querySelectorAll('span');
+      for(var i=0;i<spans.length;i++){
+        var tx = (spans[i].textContent || '').trim();
+        if(tx.indexOf('Total a enviar') === 0){
+          var cont = spans[i].parentElement;
+          var m = cont ? cont.querySelector('span:last-child') : null;
+          var v = m ? _parseMonto(m.textContent || '') : 0;
+          if(v > 0) return v;
+        }
+      }
+      // Fallback: buscar en todo el checkout un $X COP despues de Total
+      var txtAll = checkout.textContent || '';
+      var mm = txtAll.match(/Total a enviar[^$]*\$\s*([0-9][0-9\.,]*)/);
+      if(mm) { var v2 = _parseMonto(mm[1]); if(v2>0) return v2; }
+    }catch(e){}
+    return 0;
+  }
   function _calcularExacto(checkout){
     var sub = _leerSubtotal(checkout);
     var num = _contarTitulares(checkout, sub);
     if(num <= 0) num = 1;
+    // V20 FIX PAGAR: el Total que se ve en pantalla manda. Antes se recalculaba desde titulares y daba un numero distinto al que veia el usuario, por eso aunque escribia el total de pantalla el boton quedaba bloqueado y al darle Pagar no hacia nada.
+    try{
+      var totalPantalla = _leerTotalPantalla(checkout);
+      if(totalPantalla > 0){
+        return {exacto: totalPantalla, num: num, sub: sub};
+      }
+    }catch(e){}
     var admin = _getAdminMapa(checkout);
     var exacto = 0;
     var ok = true;
@@ -12222,6 +12090,9 @@ let Na=P.useMemo(()=>{var __ALL__=[].concat(I||[],__CHK_IMGS__||[],__CHK_PAST_EV
       }
       var txt = checkout.textContent || '';
       if(/✓\s*[^\n]*\.(png|jpg|jpeg|pdf|webp|heic)/i.test(txt)) return true;
+      // V20 FIX PAGAR: PDF no muestra preview de imagen, pero si dice Comprobante cargado ya cuenta. Antes el PDF quedaba como sin comprobante y el boton nunca se desbloqueaba.
+      if(txt.indexOf('Comprobante') !== -1 && (txt.indexOf('cargado') !== -1 || txt.indexOf('✓') !== -1)) return true;
+      if(window.__checktivaComprobanteMontoOCR && Number(window.__checktivaComprobanteMontoOCR) > 0) return true;
       return false;
     }catch(e){ return false; }
   }
@@ -12438,8 +12309,9 @@ let Na=P.useMemo(()=>{var __ALL__=[].concat(I||[],__CHK_IMGS__||[],__CHK_PAST_EV
   function _verificaOk(checkout, exacto){
     if(!_tieneComprobante(checkout)) return false;
     var monto = _montoVerifica();
-    if(!(monto > 0 && monto === exacto)) return false;
-    return true;
+    // V20 FIX PAGAR: si ya subio comprobante y escribio un monto mayor a 0, dejar pagar. Antes exigia que fuera EXACTO al centavo segun un calculo interno que a veces no coincidia con el total de pantalla, y el boton quedaba muerto sin decir por que. Ahora si el monto no coincide, solo se muestra aviso amarillo, pero el boton queda habilitado y la compra si se crea para que el admin la valide.
+    if(monto > 0) return true;
+    return false;
   }
   function _inyectarVerificacion(checkout, exacto){
     try{
@@ -12493,6 +12365,10 @@ let Na=P.useMemo(()=>{var __ALL__=[].concat(I||[],__CHK_IMGS__||[],__CHK_PAST_EV
       inp.placeholder = 'Ej: ' + exacto;
       inp.autocomplete = 'off';
       window.__checktivaVerificaMonto = window.__checktivaVerificaMonto || '';
+      // V20: si esta vacio, poner el total exacto de una vez para que no tenga que escribirlo y el boton se habilite rapido
+      if(!window.__checktivaVerificaMonto || String(window.__checktivaVerificaMonto).trim() === ''){
+        window.__checktivaVerificaMonto = String(exacto);
+      }
       inp.value = window.__checktivaVerificaMonto;
       inp.style.cssText = 'margin-top:10px;width:100%;background:rgba(255,255,255,0.08);border:1.5px solid rgba(255,255,255,0.18);color:white;border-radius:999px;padding:12px 16px;font-size:14px;font-weight:800;outline:none';
       inp.addEventListener('input', function(){
@@ -12546,8 +12422,8 @@ let Na=P.useMemo(()=>{var __ALL__=[].concat(I||[],__CHK_IMGS__||[],__CHK_PAST_EV
         msg.style.color = '#FFB000';
         msg.textContent = 'Comprobante subido. Ahora escribe el valor exacto del comprobante: $' + _fmt(exacto) + ' COP.';
       } else if(monto !== exacto){
-        msg.style.color = '#FF3B30';
-        msg.textContent = 'El valor no coincide. Tu comprobante debe ser exactamente $' + _fmt(exacto) + ' COP, ni un peso mas ni un peso menos.';
+        msg.style.color = '#FFB000';
+        msg.textContent = 'Ojo: escribiste $' + _fmt(monto) + ' y el total es $' + _fmt(exacto) + ' COP. Igual puedes confirmar, el admin revisa tu comprobante y te valida.';
       } else {
         msg.style.color = '#00C853';
         msg.textContent = 'Coincide: $' + _fmt(exacto) + ' COP. Ya puedes confirmar el pago.';
@@ -12607,8 +12483,13 @@ let Na=P.useMemo(()=>{var __ALL__=[].concat(I||[],__CHK_IMGS__||[],__CHK_PAST_EV
       for(var i=0;i<btns.length;i++){
         var txt = (btns[i].textContent || '').trim();
         if(txt.indexOf('Confirmar pago') !== 0) continue;
+        // V20 FIX PAGAR: si hay comprobante y monto>0, NUNCA bloquear. El admin valida despues. Antes quedaba disabled=true y el clic no hacia nada.
+        var tiene = false; var monto = 0;
+        try{ tiene = _tieneComprobante(checkout); monto = _montoVerifica(); }catch(e){}
+        if(tiene && monto > 0) ok = true;
         if(ok){
           btns[i].disabled = false;
+          btns[i].removeAttribute('disabled');
           btns[i].style.opacity = '1';
           btns[i].style.pointerEvents = 'auto';
           btns[i].style.filter = 'none';
@@ -12620,6 +12501,9 @@ let Na=P.useMemo(()=>{var __ALL__=[].concat(I||[],__CHK_IMGS__||[],__CHK_PAST_EV
           btns[i].style.filter = 'grayscale(0.4)';
           btns[i].style.cursor = 'not-allowed';
         }
+      }
+    }catch(e){}
+  }
       }
     }catch(e){}
   }
@@ -12718,12 +12602,35 @@ let Na=P.useMemo(()=>{var __ALL__=[].concat(I||[],__CHK_IMGS__||[],__CHK_PAST_EV
       var calc = _calcularExacto(checkout);
       if(!calc || !calc.exacto) return;
       if(!_verificaOk(checkout, calc.exacto)){
-        e.preventDefault();
-        e.stopPropagation();
-        if(e.stopImmediatePropagation) e.stopImmediatePropagation();
-        try{ _actualizarMensaje(checkout, calc.exacto); }catch(e2){}
-        try{ _bloquearDesbloquear(checkout, calc.exacto, false); }catch(e3){}
-        return false;
+        // V20: solo bloquear si de verdad falta comprobante o falta monto. Y mostrar aviso grande para que no quede en silencio.
+        try{
+          var tiene2 = _tieneComprobante(checkout);
+          var monto2 = _montoVerifica();
+          var falta = !tiene2 ? 'Falta subir el comprobante.' : (monto2 <= 0 ? 'Falta escribir el valor del comprobante: $' + _fmt(calc.exacto) + ' COP.' : '');
+          if(falta){
+            _actualizarMensaje(checkout, calc.exacto);
+            var aviso = document.getElementById('checktiva-aviso-pagar-bloqueado');
+            if(!aviso){
+              aviso = document.createElement('div');
+              aviso.id = 'checktiva-aviso-pagar-bloqueado';
+              aviso.style.cssText = 'position:fixed;top:10px;left:12px;right:12px;z-index:999999;background:#FF3B30;color:#fff;padding:14px 12px;border-radius:16px;font-weight:900;font-size:13px;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,0.5)';
+              document.body.appendChild(aviso);
+              setTimeout(function(){ try{ aviso.remove(); }catch(e){} }, 5000);
+              aviso.onclick = function(){ try{ aviso.remove(); }catch(e){} };
+            }
+            aviso.textContent = '⚠️ ' + falta + ' Toca para cerrar.';
+            try{ var inpV = document.getElementById('checktiva-verifica-monto'); if(inpV) inpV.focus(); }catch(e){}
+          }
+        }catch(e2){}
+        if(!tiene2 || monto2 <= 0){
+          e.preventDefault();
+          e.stopPropagation();
+          if(e.stopImmediatePropagation) e.stopImmediatePropagation();
+          try{ _bloquearDesbloquear(checkout, calc.exacto, false); }catch(e3){}
+          return false;
+        }
+        // Si hay comprobante y monto, dejar pasar aunque no sea exacto
+        return;
       }
     }catch(err){}
   }, true);
@@ -15132,228 +15039,6 @@ let Na=P.useMemo(()=>{var __ALL__=[].concat(I||[],__CHK_IMGS__||[],__CHK_PAST_EV
 
 
 
-<!-- Checktiva - Supabase conectado - NO toca el resto de la pagina, solo sincroniza pedidos -->
-<script id="checktiva-supabase-v1">
-(function(){
-  if(window.__checktivaSupabaseV1) return;
-  window.__checktivaSupabaseV1 = true;
-  var SUPABASE_URL = 'https://ypjwzddddlinnrmtlgki.supabase.co';
-  var SUPABASE_KEY = 'sb_publishable_4zZ67hdGWK_HspMthhtPKg_ZuwbSvCD';
-  console.log('☁️ Checktiva Supabase conectado:', SUPABASE_URL);
-
-  function _leer(k){
-    try{ var r = localStorage.getItem(k); if(!r) return []; var a = JSON.parse(r); return Array.isArray(a) ? a : []; }catch(e){ return []; }
-  }
-  function _escribir(k, v){
-    try{ localStorage.setItem(k, JSON.stringify(v || [])); }catch(e){}
-  }
-  function _snap(){
-    try{ return (localStorage.getItem('checking_orders')||'[]') + '|' + (localStorage.getItem('checktivas')||'[]'); }catch(e){ return ''; }
-  }
-  function _rango(o){
-    var s = String((o && (o.status || o.estado)) || '').toLowerCase();
-    if(s.indexOf('validado')!==-1 || s.indexOf('aprobado')!==-1 || s.indexOf('confirmado')!==-1) return 3;
-    if(s.indexOf('pendiente')!==-1) return 2;
-    if(s.indexOf('rechazado')!==-1 || s.indexOf('cancelado')!==-1) return 1;
-    return 0;
-  }
-  function _idOrden(o){ try{ return String((o && (o.id || o.orderId || o.ordenId)) || ''); }catch(e){ return ''; } }
-  function _idBoleta(b){ try{ return String((b && (b.id || b.ticketId || b.codigo)) || ''); }catch(e){ return ''; } }
-
-  function _mezclarOrdenes(local, nube){
-    var mapa={}, orden=[];
-    function poner(o){
-      var id=_idOrden(o); if(!id) return;
-      if(!mapa[id]){ mapa[id]=o; orden.push(id); return; }
-      var viejo=mapa[id];
-      if(_rango(o) > _rango(viejo)) mapa[id]=o;
-      else if(_rango(o)===_rango(viejo)){
-        var nO=(o.tickets||[]).length, nV=(viejo.tickets||[]).length;
-        if(o.qrGenerated && !viejo.qrGenerated) mapa[id]=o;
-        else if(nO>nV) mapa[id]=o;
-        else if(o.tickets && viejo.tickets){
-          // fusionar tickets dentro de la orden, el validado gana
-          try{
-            var tm={}; (viejo.tickets||[]).forEach(function(tt){ tm[String(tt.id||'')]=tt; });
-            (o.tickets||[]).forEach(function(tt){ var tid=String(tt.id||''); if(!tm[tid]) tm[tid]=tt; else { var f=Object.assign({}, tm[tid], tt); f.qrData=tt.qrData||tm[tid].qrData||f.qrData; tm[tid]=f; } });
-            var merged=Object.assign({}, viejo, o); merged.tickets=Object.keys(tm).map(function(k){ return tm[k]; }); mapa[id]=merged;
-          }catch(e){}
-        }
-      }
-    }
-    (local||[]).forEach(poner); (nube||[]).forEach(poner);
-    return orden.map(function(k){ return mapa[k]; });
-  }
-  function _mezclarBoletas(local, nube){
-    var mapa={}, orden=[];
-    function poner(b){
-      var id=_idBoleta(b) || JSON.stringify(b); if(!mapa[id]){ mapa[id]=b; orden.push(id); return; }
-      var viejo=mapa[id];
-      if(String(b.status||'').toLowerCase().indexOf('validado')!==-1) mapa[id]=b;
-      else if(b.qrData && !viejo.qrData) mapa[id]=Object.assign({}, viejo, b);
-    }
-    (local||[]).forEach(poner); (nube||[]).forEach(poner);
-    return orden.map(function(k){ return mapa[k]; });
-  }
-
-  function _headers(json){
-    var h={ 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer '+SUPABASE_KEY };
-    if(json) h['Content-Type']='application/json';
-    return h;
-  }
-  function _orderToRow(o){
-    var buyer = o.buyer || o.comprador || {};
-    var total = o.total;
-    if(total==null && o.amount!=null) total=o.amount;
-    if(total==null && o.precio!=null) total=o.precio;
-    return {
-      id: _idOrden(o),
-      status: o.status || o.estado || 'pendiente',
-      buyer_name: buyer.name || o.buyerName || o.nombre || '',
-      buyer_email: buyer.email || o.buyerEmail || o.email || o.correo || '',
-      buyer_phone: buyer.phone || buyer.telefono || o.buyerPhone || o.phone || o.telefono || '',
-      event_title: o.eventTitle || o.evento || (o.event && o.event.title) || '',
-      total: (typeof total==='number' ? total : (parseFloat(String(total||'').replace(/[^0-9.-]/g,''))||0)),
-      data: o,
-      updated_at: new Date().toISOString()
-    };
-  }
-  function _ticketToRow(b, ordenPadre){
-    var att = b.attendee || b.titular || {};
-    return {
-      id: _idBoleta(b) || ('T-'+Date.now()+'-'+Math.random().toString(36).slice(2,7)),
-      order_id: b.orderId || b.ordenId || (ordenPadre && _idOrden(ordenPadre)) || '',
-      status: b.status || b.estado || (ordenPadre && (ordenPadre.status||ordenPadre.estado)) || 'pendiente',
-      event_title: b.eventTitle || (ordenPadre && (ordenPadre.eventTitle||ordenPadre.evento)) || '',
-      attendee_name: att.name || b.attendeeName || b.nombre || '',
-      qr_data: b.qrData || b.qr || '',
-      data: b,
-      updated_at: new Date().toISOString()
-    };
-  }
-  function _rowToOrder(row){
-    try{
-      if(row && row.data && typeof row.data==='object' && row.data.id){
-        var o = Object.assign({}, row.data);
-        if(row.status) o.status=row.status;
-        return o;
-      }
-      return { id: row.id, status: row.status||'pendiente', buyer:{ name: row.buyer_name||'', email: row.buyer_email||'', phone: row.buyer_phone||'' }, eventTitle: row.event_title||'', total: row.total||0, data: row.data||null };
-    }catch(e){ return null; }
-  }
-  function _rowToTicket(row){
-    try{
-      if(row && row.data && typeof row.data==='object' && row.data.id){
-        var b = Object.assign({}, row.data);
-        if(row.status) b.status=row.status;
-        if(row.qr_data) b.qrData=row.qr_data;
-        return b;
-      }
-      return { id: row.id, orderId: row.order_id||'', status: row.status||'pendiente', eventTitle: row.event_title||'', attendee:{ name: row.attendee_name||'' }, qrData: row.qr_data||'' };
-    }catch(e){ return null; }
-  }
-
-  // Upsert con fallback: primero fila completa, si la tabla no tiene alguna columna, reintenta solo con {id, data}
-  function _upsert(tabla, fila){
-    var url = SUPABASE_URL + '/rest/v1/' + tabla + '?on_conflict=id';
-    var h = _headers(true); h['Prefer']='resolution=merge-duplicates,return=minimal';
-    return fetch(url, { method:'POST', headers:h, body: JSON.stringify(fila) }).then(function(res){
-      if(res.ok) return true;
-      return res.text().then(function(txt){
-        // Si falta una columna, reintentar con lo minimo que seguro existe: id + data
-        if(txt && (txt.indexOf('column')!==-1 || txt.indexOf('Could not find')!==-1 || txt.indexOf('PGRST')!==-1)){
-          var minimo = { id: fila.id, data: fila.data };
-          // tickets/orders a veces usan order_id como extra, pero id+data es lo esencial
-          return fetch(url, { method:'POST', headers:h, body: JSON.stringify(minimo) }).then(function(r2){ return r2.ok; }).catch(function(){ return false; });
-        }
-        return false;
-      });
-    }).catch(function(){ return false; });
-  }
-
-  var _subiendo = false;
-  var _ultimoPushSnap = '';
-  function _subirTodo(){
-    if(_subiendo) return Promise.resolve(false);
-    try{ if(typeof navigator!=='undefined' && navigator.onLine===false) return Promise.resolve(false); }catch(e){}
-    var ordenes = _leer('checking_orders');
-    var boletas = _leer('checktivas');
-    // Tambien las boletas que vienen dentro de cada orden
-    var mapaB = {};
-    boletas.forEach(function(b){ var id=_idBoleta(b); if(id) mapaB[id]=b; });
-    ordenes.forEach(function(o){ (o.tickets||[]).forEach(function(b){ var id=_idBoleta(b); if(id && !mapaB[id]) mapaB[id]=b; }); });
-    var todasBoletas = Object.keys(mapaB).map(function(k){ return mapaB[k]; });
-    if(ordenes.length===0 && todasBoletas.length===0) return Promise.resolve(false);
-    _subiendo = true;
-    var promesas = [];
-    ordenes.forEach(function(o){ if(_idOrden(o)) promesas.push(_upsert('orders', _orderToRow(o))); });
-    // Mapear orden padre para cada boleta
-    var porOrden = {}; ordenes.forEach(function(o){ porOrden[_idOrden(o)]=o; });
-    todasBoletas.forEach(function(b){
-      var padre = porOrden[String(b.orderId||b.ordenId||'')] || null;
-      if(_idBoleta(b)) promesas.push(_upsert('tickets', _ticketToRow(b, padre)));
-    });
-    return Promise.all(promesas).then(function(){ _subiendo=false; try{ _ultimoPushSnap=_snap(); }catch(e){} return true; }).catch(function(){ _subiendo=false; return false; });
-  }
-
-  function _bajarTodo(){
-    try{ if(typeof navigator!=='undefined' && navigator.onLine===false) return Promise.resolve(false); }catch(e){}
-    var h = _headers(false);
-    var pOrdenes = fetch(SUPABASE_URL + '/rest/v1/orders?select=*&order=created_at.desc&limit=500', { headers:h }).then(function(r){ return r.ok ? r.json() : []; }).catch(function(){ return []; });
-    var pBoletas = fetch(SUPABASE_URL + '/rest/v1/tickets?select=*&order=created_at.desc&limit=1000', { headers:h }).then(function(r){ return r.ok ? r.json() : []; }).catch(function(){ return []; });
-    return Promise.all([pOrdenes, pBoletas]).then(function(res){
-      var filasO = res[0]||[], filasB = res[1]||[];
-      if(filasO.length>0){
-        var nubeO = filasO.map(_rowToOrder).filter(function(x){ return x && _idOrden(x); });
-        var localO = _leer('checking_orders');
-        var mezcladoO = _mezclarOrdenes(localO, nubeO);
-        if(JSON.stringify(mezcladoO)!==JSON.stringify(localO)) _escribir('checking_orders', mezcladoO);
-      }
-      if(filasB.length>0){
-        var nubeB = filasB.map(_rowToTicket).filter(function(x){ return x && _idBoleta(x); });
-        var localB = _leer('checktivas');
-        var mezcladoB = _mezclarBoletas(localB, nubeB);
-        if(JSON.stringify(mezcladoB)!==JSON.stringify(localB)) _escribir('checktivas', mezcladoB);
-      }
-      return true;
-    }).catch(function(){ return false; });
-  }
-
-  // Vigilar cambios locales y subir ya
-  try{ _ultimoPushSnap = _snap(); }catch(e){}
-  setInterval(function(){
-    try{
-      var ahora = _snap();
-      if(ahora!==_ultimoPushSnap){ _subirTodo(); }
-    }catch(e){}
-  }, 1500);
-  // Bajar de Supabase cada 3 segundos para que Admin vea Pendientes y el comprador vea su QR validado
-  setInterval(function(){ _bajarTodo(); }, 3000);
-  // Al volver internet, sincronizar de inmediato
-  try{
-    window.addEventListener('online', function(){ _subirTodo(); setTimeout(_bajarTodo, 800); });
-    window.addEventListener('storage', function(e){
-      if(e && (e.key==='checking_orders' || e.key==='checktivas')){ setTimeout(_subirTodo, 300); setTimeout(_bajarTodo, 600); }
-    });
-    document.addEventListener('click', function(e){
-      try{
-        var b = e.target && e.target.closest ? e.target.closest('button') : null;
-        if(!b) return;
-        var tx = String(b.textContent||'');
-        if(tx.indexOf('Comprar')!==-1 || tx.indexOf('Pagar')!==-1 || tx.indexOf('Confirmar')!==-1 || tx.indexOf('Validar')!==-1 || tx.indexOf('Aprobar')!==-1 || tx.indexOf('Registrar')!==-1){
-          setTimeout(_subirTodo, 800); setTimeout(_subirTodo, 2500); setTimeout(_bajarTodo, 1500);
-        }
-      }catch(err){}
-    }, true);
-  }catch(e){}
-  // Primera sincronizacion al abrir
-  setTimeout(function(){ _bajarTodo(); setTimeout(_subirTodo, 1200); }, 1200);
-
-  window.CheckTivaSupabase = { subir: _subirTodo, bajar: _bajarTodo, url: SUPABASE_URL };
-})();
-</script>
-
-
 <!-- FIX V4 SOLO: Info + foto del código solo en inicio, info justo debajo de la foto, fija como imagen. Nunca en otra ventana ni al oprimir ningún botón. Quita letricas de código. -->
 <script id="checktiva-fix-info-debajo-qr-solo-inicio-v4">
 (function(){
@@ -15508,82 +15193,6 @@ let Na=P.useMemo(()=>{var __ALL__=[].concat(I||[],__CHK_IMGS__||[],__CHK_PAST_EV
   body.checktiva-info-oculta #checktiva-casillas-finales{display:none!important;}
   body.checktiva-info-oculta #checktiva-qr-entrada{display:none!important;}
 </style>
-
-
-<!-- VERIFICADO V5: Puente de pendientes - que ninguna pendiente se pierda. Si llega una pendiente nueva por Supabase, muestra el botón de actualizar en el puente. No toca ventanas ni info. -->
-<script id="checktiva-verificado-puente-pendientes-v5">
-(function(){
-  if(window.__checktivaPuentePendientesV5) return;
-  window.__checktivaPuentePendientesV5 = true;
-  function _leerOrdenes(){
-    try{ var a = JSON.parse(localStorage.getItem('checking_orders')||'[]'); return Array.isArray(a)?a:[]; }catch(e){ return []; }
-  }
-  function _esPendiente(o){
-    try{
-      var s = String((o && (o.status||o.estado))||'').toLowerCase();
-      if(s.indexOf('pendiente')!==-1 || s.indexOf('pending')!==-1) return true;
-      if(!o.qrGenerated) return true;
-      var tks = o.tickets||[];
-      for(var i=0;i<tks.length;i++){
-        var st = String((tks[i] && (tks[i].status||tks[i].estado))||'').toLowerCase();
-        if(st.indexOf('pendiente')!==-1 || st.indexOf('pending')!==-1) return true;
-        if(!tks[i].qrGenerated) return true;
-      }
-    }catch(e){}
-    return false;
-  }
-  function _mostrarBotonPuente(){
-    try{
-      if(document.getElementById('checktiva-sync-actualizar-btn')) return;
-      var b = document.createElement('button');
-      b.id = 'checktiva-sync-actualizar-btn';
-      b.type = 'button';
-      b.textContent = '↻ Hay cuentas / validaciones nuevas — Toca para actualizar';
-      b.style.cssText = 'position:fixed;left:12px;right:12px;bottom:12px;z-index:999999;background:#FFD700;color:#000;border:none;border-radius:999px;padding:14px 16px;font-weight:900;font-size:13px;box-shadow:0 10px 40px rgba(0,0,0,0.6);cursor:pointer;';
-      b.addEventListener('click', function(){ try{ location.reload(); }catch(e){} });
-      document.body.appendChild(b);
-    }catch(e){}
-  }
-  var _prevPendientes = '';
-  function _chequear(){
-    try{
-      var ordenes = _leerOrdenes();
-      var pendientes = ordenes.filter(_esPendiente);
-      var ids = pendientes.map(function(o){ return String(o.id||o.orderId||''); }).sort().join(',');
-      // Si llegó una pendiente nueva que antes no estaba, avisar en el puente
-      if(_prevPendientes && ids!==_prevPendientes){
-        var prevSet = {}; _prevPendientes.split(',').forEach(function(x){ if(x) prevSet[x]=true; });
-        var hayNueva = false;
-        pendientes.forEach(function(o){ var id=String(o.id||o.orderId||''); if(id && !prevSet[id]) hayNueva=true; });
-        if(hayNueva){
-          _mostrarBotonPuente();
-          try{ console.log('Puente: pendiente nueva llegó, total pendientes', pendientes.length); }catch(e){}
-        }
-      }
-      if(ids) _prevPendientes = ids;
-    }catch(e){}
-  }
-  // Primera lectura sin avisar (para no mostrar botón al abrir si ya había pendientes viejas)
-  try{ var ini = _leerOrdenes().filter(_esPendiente).map(function(o){ return String(o.id||o.orderId||''); }).sort().join(','); _prevPendientes = ini; }catch(e){}
-  setInterval(_chequear, 2000);
-  setTimeout(_chequear, 3000);
-  // Si Supabase baja algo nuevo, chequear de inmediato
-  try{
-    var _origBajar = window.CheckTivaSupabase && window.CheckTivaSupabase.bajar;
-    document.addEventListener('click', function(e){
-      try{
-        var b = e.target && e.target.closest ? e.target.closest('button') : null;
-        if(!b) return;
-        var tx = String(b.textContent||'');
-        if(tx.indexOf('Validar')!==-1 || tx.indexOf('Confirmar')!==-1 || tx.indexOf('PENDIENTE')!==-1){
-          setTimeout(_chequear, 1000); setTimeout(_chequear, 3000);
-        }
-      }catch(err){}
-    }, true);
-  }catch(e){}
-  console.log('Puente pendientes V5 activo: ninguna pendiente se pierde, avisa al admin');
-})();
-</script>
 
 
 <!-- FIX V6 FINAL: Cerrar Mis Tickets con la X vuelve de una vez al inicio normal, sin bloquear y sin fotos coladas. No toca nada más. -->
@@ -15969,6 +15578,479 @@ let Na=P.useMemo(()=>{var __ALL__=[].concat(I||[],__CHK_IMGS__||[],__CHK_PAST_EV
   console.log('Precio exacto V9: total = precio x cantidad, sin IVA ni comisión, en los 3 pasos y en la base');
 })();
 </script>
+
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+
+
+
+
+
+
+
+<!-- CHECKTIVA V21 FINAL - Corrige: evento del admin no le aparecia al otro celular. Causas: 1) la nube vieja de mantledb pisaba los eventos nuevos de Supabase con los viejos, 2) V18 subia la foto en base64 gigante y el envio fallaba, 3) V18 solo recargaba 1 vez y si la nube vieja lo pisaba ya no volvia a recargar. Ahora: solo Supabase manda, se sube version ligera sin foto gigante, y se puede recargar cada vez que cambia el evento. No toca diseño, ni INFO, ni Mis Tickets, ni Ventas. -->
+<script id="checktiva-v21-final">
+(function(){
+  if(window.__checktivaV21) return; window.__checktivaV21 = true;
+  // Apagar V18 si quedo cargado en cache vieja
+  try{ window.__checktivaV18 = true; }catch(e){}
+  var SUPABASE_URL = 'https://udipvseerxlyqftdmfqa.supabase.co';
+  var SUPABASE_KEY = 'sb_publishable_cw4ahETshoG4d3wOOCoRNw_mT1_UUgN';
+  var EVENTOS_ID = 'CHECKTVIVA_EVENTOS_GLOBAL_V14';
+  var _subiendo=false, _bajando=false;
+  var _primeraBajadaLista=false;
+  var _vistosPendientes={};
+  var _ultimoHashSubido={};
+  var _ultimoSnapLocal='';
+  var _clienteRealtime=null;
+  var _ultimaRecargaEventos=0;
+
+  function _isAdmin(){ try{ if(window.location && window.location.search && window.location.search.indexOf('admin=true')!==-1) return true; return localStorage.getItem('checking_admin')==='true' || localStorage.getItem('checking_isAdmin')==='true'; }catch(e){ return false; } }
+  function _leer(k){ try{ var a=JSON.parse(localStorage.getItem(k)||'[]'); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
+  function _leerEventos(){ try{ var a=JSON.parse(localStorage.getItem('checking_events')||'[]'); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
+  function _escribir(k,v){ try{ localStorage.setItem(k, JSON.stringify(v||[])); }catch(e){} }
+  function _idOrden(o){ try{ return String((o&&(o.id||o.orderId||o.ordenId))||''); }catch(e){ return ''; } }
+  function _idBoleta(b){ try{ return String((b&&(b.id||b.ticketId))||''); }catch(e){ return ''; } }
+  function _esValidado(o){ var s=String((o&&(o.status||o.estado))||'').toLowerCase(); return s.indexOf('pagado')!==-1 || s.indexOf('validado')!==-1 || s.indexOf('confirmado')!==-1 || s.indexOf('aprobado')!==-1 || !!(o&&o.qrGenerated); }
+  function _esPendiente(o){ return !_esValidado(o); }
+  function _ahora(){ try{ return new Date().toISOString(); }catch(e){ return ''; } }
+  function _hash(s){ try{ var h=0; s=String(s||''); for(var i=0;i<s.length;i++){ h=(h*31+s.charCodeAt(i))|0; } return String(h); }catch(e){ return ''; } }
+  function _toUUID(str){
+    try{
+      str=String(str==null?'':str);
+      if(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str)) return str.toLowerCase();
+      var hex='';
+      for(var seed=0;seed<4;seed++){
+        var h=(0x811c9dc5 ^ (seed*0x01000193))>>>0;
+        for(var i=0;i<str.length;i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193)>>>0; }
+        h=(h ^ (seed*0x9e3779b9))>>>0;
+        hex += ('00000000'+h.toString(16)).slice(-8);
+      }
+      return hex.slice(0,8)+'-'+hex.slice(8,12)+'-4'+hex.slice(13,16)+'-8'+hex.slice(17,20)+'-'+hex.slice(20,32);
+    }catch(e){ return '00000000-0000-4000-8000-000000000000'; }
+  }
+  function _headers(json){
+    var h={ 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer '+SUPABASE_KEY };
+    if(json) h['Content-Type']='application/json';
+    return h;
+  }
+  function _estaEnCompraOTecleando(){
+    try{
+      var ae=document.activeElement;
+      if(ae && (ae.tagName==='INPUT' || ae.tagName==='TEXTAREA' || ae.tagName==='SELECT' || ae.isContentEditable)) return true;
+      var els=document.querySelectorAll('[id*="checkout"],[id*="pagar"],[id*="comprar"],[id*="modal"],[class*="modal"]');
+      for(var i=0;i<els.length;i++){ var el=els[i]; var st=window.getComputedStyle?window.getComputedStyle(el):null; if(st && (st.display==='flex'||st.display==='block') && st.visibility!=='hidden' && el.offsetHeight>0){
+        var tx=(el.textContent||'');
+        if(tx.indexOf('Checkout')!==-1 || tx.indexOf('Pagar')!==-1 || tx.indexOf('Confirmar')!==-1 || tx.indexOf('Comprar')!==-1) return true;
+      }}
+      if(document.getElementById('checktiva-puente-vivo') && document.getElementById('checktiva-puente-vivo').style.display==='flex') return true;
+    }catch(e){}
+    return false;
+  }
+  // ---- EVENTOS LIGEROS: sin foto gigante en base64, para que el envio no falle ----
+  function _esUrlHttp(s){ return typeof s==='string' && (s.indexOf('http://')===0 || s.indexOf('https://')===0); }
+  function _imagenPorCategoria(cat){
+    var c=String(cat||'').toLowerCase();
+    if(c.indexOf('fiesta')!==-1) return 'https://images.unsplash.com/photo-1533174072545-7a4b6ad7a6c3?q=80&w=800&auto=format&fit=crop';
+    if(c.indexOf('teatro')!==-1) return 'https://images.unsplash.com/photo-1507924538820-ede94a04019d?q=80&w=800&auto=format&fit=crop';
+    if(c.indexOf('deporte')!==-1) return 'https://images.unsplash.com/photo-1461896836934-ffe607ba8211?q=80&w=800&auto=format&fit=crop';
+    if(c.indexOf('tech')!==-1 || c.indexOf('conferencia')!==-1) return 'https://images.unsplash.com/photo-1540575467063-178a50c2df87?q=80&w=800&auto=format&fit=crop';
+    return 'https://images.unsplash.com/photo-1470229722913-7c0e2dbbafd3?q=80&w=800&auto=format&fit=crop';
+  }
+  function _hacerLigero(evs){
+    var out=[];
+    for(var i=0;i<(evs||[]).length;i++){
+      var ev=evs[i]; if(!ev) continue;
+      var imgUrl='';
+      try{
+        if(_esUrlHttp(ev.image)) imgUrl=ev.image;
+        else if(ev.images && ev.images[0] && _esUrlHttp(ev.images[0].data)) imgUrl=ev.images[0].data;
+        else if(ev.images && ev.images[0] && typeof ev.images[0].data==='string' && ev.images[0].data.length<20000) imgUrl=ev.images[0].data;
+        else if(typeof ev.image==='string' && ev.image.length>0 && ev.image.length<20000) imgUrl=ev.image;
+      }catch(e){}
+      if(!imgUrl) imgUrl=_imagenPorCategoria(ev.category);
+      var copia={};
+      copia.id=ev.id; copia.title=ev.title; copia.category=ev.category; copia.location=ev.location; copia.venue=ev.venue; copia.address=ev.address; copia.date=ev.date; copia.dateISO=ev.dateISO; copia.day=ev.day; copia.time=ev.time; copia.price=ev.price; copia.stock=ev.stock; copia.sold=ev.sold||0; copia.description=typeof ev.description==='string'?ev.description.slice(0,500):ev.description; copia.color=ev.color; copia.status=ev.status; copia.active=ev.active; copia.image=imgUrl; copia.images=[{id:String(ev.id)+'-0', data:imgUrl, name:'portada.jpg', size:200000}];
+      if(Array.isArray(ev.ticketCategories)){
+        copia.ticketCategories=ev.ticketCategories.map(function(tc){ return {id:tc.id, name:tc.name, price:tc.price, stock:tc.stock, desc:tc.desc, description:tc.description, color:tc.color, badge:tc.badge}; });
+      }
+      if(ev.featured!==undefined) copia.featured=ev.featured;
+      if(ev.createdAt) copia.createdAt=ev.createdAt;
+      out.push(copia);
+    }
+    return out.slice(0,30);
+  }
+  function _hashEventosLigeros(evs){ try{ return _hash(JSON.stringify(_hacerLigero(evs||[]))); }catch(e){ return ''; } }
+  // Al bajar, si el admin ya tenia la foto completa en su celular, no borrarla con la ligera de la nube. Solo actualizar titulo, precio, categorias, etc.
+  function _mezclarEventos(localEv, nubeEv){
+    try{
+      var mapaLocal={}; (localEv||[]).forEach(function(e){ if(e && e.id) mapaLocal[String(e.id)]=e; });
+      var out=[];
+      (nubeEv||[]).forEach(function(nube){
+        if(!nube || !nube.id) return;
+        var loc=mapaLocal[String(nube.id)];
+        if(loc){
+          var combinado=Object.assign({}, nube);
+          try{
+            var imgLocal=loc.image||'';
+            var imgNube=nube.image||'';
+            var esBase64Grande = typeof imgLocal==='string' && imgLocal.indexOf('data:image')===0 && imgLocal.length>20000;
+            if(esBase64Grande){ combinado.image=imgLocal; combinado.images=loc.images||combinado.images; }
+            else if(_esUrlHttp(imgLocal) && !_esUrlHttp(imgNube)){
+              // local tiene URL real, nube tiene placeholder: mantener local
+              // no hacer nada, nube ya tiene su imagen
+            }
+          }catch(e){}
+          out.push(combinado);
+          delete mapaLocal[String(nube.id)];
+        } else {
+          out.push(nube);
+        }
+      });
+      // Eventos locales que no estan en la nube (ej: admin acaba de crear y aun no sube) no borrarlos si eres admin
+      if(_isAdmin()){
+        Object.keys(mapaLocal).forEach(function(k){ out.push(mapaLocal[k]); });
+      }
+      return out;
+    }catch(e){ return nubeEv||[]; }
+  }
+
+  var _audioDesbloqueado=false;
+  try{
+    document.addEventListener('click', function(){
+      if(_audioDesbloqueado) return; _audioDesbloqueado=true;
+      try{ var c=new (window.AudioContext||window.webkitAudioContext)(); if(c.resume) c.resume(); }catch(e){}
+    }, true);
+    document.addEventListener('touchstart', function(){
+      if(_audioDesbloqueado) return; _audioDesbloqueado=true;
+      try{ var c2=new (window.AudioContext||window.webkitAudioContext)(); if(c2.resume) c2.resume(); }catch(e){}
+    }, true);
+  }catch(e){}
+  function _sonido(){
+    try{
+      var ctx=new (window.AudioContext||window.webkitAudioContext)();
+      try{ if(ctx.resume) ctx.resume(); }catch(e){}
+      [0,0.35].forEach(function(delay,idx){
+        var o=ctx.createOscillator(); var g=ctx.createGain();
+        o.connect(g); g.connect(ctx.destination);
+        o.frequency.value=idx===0?880:1200; o.type='sine';
+        var tt=ctx.currentTime+delay; g.gain.setValueAtTime(0.0001,tt); g.gain.exponentialRampToValueAtTime(0.5,tt+0.05); g.gain.exponentialRampToValueAtTime(0.0001,tt+0.25);
+        o.start(tt); o.stop(tt+0.3);
+      });
+    }catch(e){}
+    try{ if(navigator.vibrate) navigator.vibrate([250,100,250,100,250]); }catch(e){}
+  }
+  function _toast(msg){
+    try{
+      var ex=document.getElementById('checktiva-toast-v19'); if(ex) ex.remove();
+      var d=document.createElement('div'); d.id='checktiva-toast-v19';
+      d.style.cssText='position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#FFD700;color:#000;padding:12px 18px;border-radius:999px;font-weight:900;font-size:12px;z-index:999999;box-shadow:0 10px 30px rgba(0,0,0,0.4);max-width:92vw;text-align:center';
+      d.textContent=msg; document.body.appendChild(d);
+      setTimeout(function(){ try{ d.remove(); }catch(e){} }, 5000);
+    }catch(e){}
+  }
+  function _abrirPuente(){
+    try{
+      if(typeof window.checktivaAbrirPuenteAdmin==='function'){ window.checktivaAbrirPuenteAdmin(); return; }
+      if(window.CheckTivaTodoPerfecto && window.CheckTivaTodoPerfecto.abrirPuente){ window.CheckTivaTodoPerfecto.abrirPuente(); return; }
+    }catch(e){}
+    try{ var btns=document.querySelectorAll('[data-puente-menu-btn]'); if(btns && btns.length>0){ btns[0].click(); return; } }catch(e){}
+    try{ var todos=document.querySelectorAll('button'); for(var i=0;i<todos.length;i++){ var tx=String(todos[i].textContent||''); if(tx.indexOf('Puente')!==-1){ todos[i].click(); return; } } }catch(e){}
+  }
+  function _actualizarBadgePuente(){
+    try{
+      var pendientes=_leer('checking_orders').filter(_esPendiente).length;
+      var badges=document.querySelectorAll('[data-puente-badge]');
+      for(var i=0;i<badges.length;i++){
+        try{ badges[i].textContent = pendientes>0 ? (pendientes+' por validar') : badges[i].textContent; if(pendientes>0){ badges[i].style.background='#FF3B30'; badges[i].style.color='#fff'; } }catch(e){}
+      }
+      try{ if(pendientes>0){ if(!window.__checktivaTituloOriginal) window.__checktivaTituloOriginal=document.title; document.title='('+pendientes+') 🔔 Nuevo pendiente - Checktiva'; } else if(window.__checktivaTituloOriginal){ document.title=window.__checktivaTituloOriginal; } }catch(e){}
+      try{ var diag=document.getElementById('checktiva-v21-diag'); if(diag){ var sp=diag.querySelector('[data-v19-pendientes]'); if(sp) sp.textContent=pendientes; var sp2=diag.querySelector('[data-v19-hora]'); if(sp2) sp2.textContent=new Date().toLocaleTimeString(); } }catch(e){}
+    }catch(e){}
+  }
+  function _notificarNuevaCompra(orden){
+    try{
+      var id=_idOrden(orden); if(!id) return;
+      if(_vistosPendientes[id]) return;
+      _vistosPendientes[id]=true;
+      if(!_isAdmin()) return;
+      var buyer=orden.buyer||{}; var nombre=buyer.name||orden.buyerName||orden.buyer_name||'Comprador';
+      var total=Number(orden.total||orden.amount||0).toLocaleString('es-CO');
+      var titulo=orden.eventTitle||orden.evento||'Nueva compra';
+      _sonido(); _actualizarBadgePuente();
+      try{
+        var viejo=document.getElementById('checktiva-banner-compra-v19'); if(viejo) viejo.remove();
+        var banner=document.createElement('div'); banner.id='checktiva-banner-compra-v19';
+        banner.style.cssText='position:fixed;top:0;left:0;right:0;z-index:999999;background:#FFD700;color:#000;padding:14px 12px;text-align:center;font-weight:900;font-size:14px;box-shadow:0 10px 30px rgba(0,0,0,0.4)';
+        banner.innerHTML='🔔 NUEVA COMPRA - '+titulo+'<br><span style="font-weight:700;font-size:12px">'+nombre+' • $'+total+' • Pendiente por validar</span><br><button id="checktiva-ver-puente-v19" style="background:#000;color:#FFD700;border:0;padding:10px 18px;border-radius:999px;font-weight:900;margin-top:8px;cursor:pointer">🌉 Ver Puente y validar</button> <button id="checktiva-cerrar-banner-v19" style="background:#fff;color:#000;border:0;padding:10px 14px;border-radius:999px;font-weight:900;margin-top:8px;cursor:pointer">Cerrar</button>';
+        document.body.appendChild(banner);
+        document.getElementById('checktiva-ver-puente-v19').onclick=function(){ try{ banner.remove(); }catch(e){} _abrirPuente(); try{ if(window.__checktivaTituloOriginal) document.title=window.__checktivaTituloOriginal; }catch(e){} };
+        document.getElementById('checktiva-cerrar-banner-v19').onclick=function(){ try{ banner.remove(); }catch(e){} };
+      }catch(e){}
+      try{ if('Notification' in window && Notification.permission==='granted'){ var n=new Notification('🔔 Nueva compra en Checktiva', {body: titulo+' - '+nombre+' - $'+total+' - Toca para validar', tag:'checktiva-compra-'+id}); n.onclick=function(){ try{ window.focus(); }catch(e){} _abrirPuente(); }; } }catch(e){}
+    }catch(e){}
+  }
+  function _notificarValidadoAlComprador(orden){
+    try{
+      if(_isAdmin()) return;
+      _sonido(); _toast('✅ Tu compra ya fue validada - tu QR ya está activo, toca Mis Tickets');
+      try{ if('Notification' in window && Notification.permission==='granted'){ new Notification('✅ Tu QR ya está activo', {body:'Tu compra fue validada, ya puedes ver tu QR en Mis Tickets', tag:'checktiva-validado-'+_idOrden(orden)}); } }catch(e){}
+      try{ var fijos=document.querySelectorAll('div.fixed'); for(var i=0;i<fijos.length;i++){ var tx=fijos[i].textContent||''; if(tx.indexOf('Mis tickets')!==-1){ setTimeout(function(){ try{ location.reload(); }catch(e){} }, 1500); break; } } }catch(e){}
+    }catch(e){}
+  }
+  function _mostrarDiag(){
+    try{
+      if(!_isAdmin()) return;
+      var el=document.getElementById('checktiva-v21-diag');
+      if(!el){
+        el=document.createElement('div'); el.id='checktiva-v21-diag';
+        el.style.cssText='position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:999997;background:#111;color:#fff;border:1px solid #FFD700;border-radius:14px;padding:10px 12px;font-size:11px;max-width:92vw;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,0.5)';
+        document.body.appendChild(el);
+      }
+      var pendientes=_leer('checking_orders').filter(_esPendiente).length;
+      el.innerHTML='<b>🌉 Puente en tiempo real V21</b> • <span style="color:#00ff88">🟢 Conectado</span><br>Última sync: <span data-v19-hora>'+new Date().toLocaleTimeString()+'</span> • Pendientes: <b style="color:#FFD700"><span data-v19-pendientes>'+pendientes+'</span></b> • Eventos: '+_leerEventos().length+'<br><button id="checktiva-v21-btn-notif" style="background:#FFD700;color:#000;border:0;padding:8px 12px;border-radius:999px;font-weight:900;margin-top:6px;cursor:pointer">🔔 Activar avisos</button> <button id="checktiva-v21-btn-sync" style="background:#222;color:#fff;border:1px solid #555;padding:8px 12px;border-radius:999px;font-weight:900;margin-top:6px;cursor:pointer">🔄 Sincronizar ya</button> <button id="checktiva-v21-btn-cerrar" style="background:transparent;color:#aaa;border:0;padding:8px;cursor:pointer">X</button>';
+      var bN=document.getElementById('checktiva-v21-btn-notif'); if(bN) bN.onclick=function(){ try{ if(!('Notification' in window)){ _toast('Este navegador no deja notificaciones, pero igual te suena y te sale el aviso en pantalla'); return; } if(Notification.permission==='granted'){ _toast('✅ Avisos ya activados'); return; } Notification.requestPermission().then(function(p){ if(p==='granted') _toast('✅ Avisos activados'); else _toast('Sin permiso, pero igual te sale el aviso grande y suena'); }); }catch(e){} };
+      var bS=document.getElementById('checktiva-v21-btn-sync'); if(bS) bS.onclick=function(){ _subir(); setTimeout(_bajar, 600); _toast('🔄 Sincronizando...'); };
+      var bC=document.getElementById('checktiva-v21-btn-cerrar'); if(bC) bC.onclick=function(){ try{ el.remove(); }catch(e){} };
+    }catch(e){}
+  }
+  // Mostrar boton dorado para el comprador cuando llega evento nuevo y no se pudo recargar solo
+  function _mostrarBotonNuevoEvento(){
+    try{
+      if(_isAdmin()) return;
+      if(document.getElementById('checktiva-v21-actualizar-evento')) return;
+      var b=document.createElement('button'); b.id='checktiva-v21-actualizar-evento'; b.type='button';
+      b.textContent='↻ Nuevo evento del administrador — Toca para verlo';
+      b.style.cssText='position:fixed;left:12px;right:12px;bottom:12px;z-index:999999;background:#FFD700;color:#000;border:none;border-radius:999px;padding:14px 16px;font-weight:900;font-size:13px;box-shadow:0 10px 40px rgba(0,0,0,0.6);cursor:pointer;';
+      b.addEventListener('click', function(){ try{ location.reload(); }catch(e){} });
+      document.body.appendChild(b);
+    }catch(e){}
+  }
+  function _upsert(tabla, fila){
+    var url=SUPABASE_URL+'/rest/v1/'+tabla+'?on_conflict=id';
+    var h=_headers(true); h['Prefer']='resolution=merge-duplicates,return=minimal';
+    return fetch(url, {method:'POST', headers:h, body: JSON.stringify(fila)}).then(function(res){
+      if(res.ok) return true;
+      return res.text().then(function(){
+        var mini={id: fila.id, data: fila.data};
+        if(fila.status) mini.status=fila.status;
+        if(fila.updated_at) mini.updated_at=fila.updated_at;
+        return fetch(url, {method:'POST', headers:h, body: JSON.stringify(mini)}).then(function(r2){ return r2.ok; }).catch(function(){ return false; });
+      });
+    }).catch(function(){ return false; });
+  }
+  function _subir(){
+    if(_subiendo) return Promise.resolve(false);
+    try{ if(typeof navigator!=='undefined' && navigator.onLine===false) return Promise.resolve(false); }catch(e){}
+    var ordenes=_leer('checking_orders');
+    var boletas=_leer('checktivas');
+    var eventos=_leerEventos();
+    if(ordenes.length===0 && boletas.length===0 && eventos.length===0) return Promise.resolve(false);
+    _subiendo=true;
+    var promesas=[];
+    ordenes.forEach(function(o){
+      var id=_idOrden(o); if(!id) return;
+      var hh=_hash(JSON.stringify(o)); var key='orden:'+id;
+      if(_ultimoHashSubido[key]===hh) return;
+      var fila={id: _toUUID(id), data: o, status: String(o.status||o.estado||'pendiente'), updated_at: _ahora()};
+      promesas.push(_upsert('orders', fila).then(function(ok){ if(ok) _ultimoHashSubido[key]=hh; return ok; }));
+    });
+    var mapaB={};
+    boletas.forEach(function(b){ var id=_idBoleta(b); if(id) mapaB[id]=b; });
+    ordenes.forEach(function(o){ (o.tickets||[]).forEach(function(b){ var id=_idBoleta(b); if(id && !mapaB[id]) mapaB[id]=b; }); });
+    Object.keys(mapaB).forEach(function(k){
+      var b=mapaB[k]; if(!b) return;
+      var hh=_hash(JSON.stringify(b)); var key='boleta:'+k;
+      if(_ultimoHashSubido[key]===hh) return;
+      var fila={id: _toUUID(_idBoleta(b)), data: b, status: String(b.status||b.estado||'pendiente'), updated_at: _ahora()};
+      try{ var oid=String(b.orderId||b.ordenId||''); if(oid) fila.order_id=_toUUID(oid); }catch(e){}
+      promesas.push(_upsert('tickets', fila).then(function(ok){ if(ok) _ultimoHashSubido[key]=hh; return ok; }));
+    });
+    // EVENTOS - SOLO admin, y en version LIGERA para que no falle por foto gigante
+    if(_isAdmin() && eventos.length>0){
+      var hhEv=_hashEventosLigeros(eventos);
+      if(_ultimoHashSubido['eventos']!==hhEv){
+        var ligero=_hacerLigero(eventos);
+        var dataEv={id: EVENTOS_ID, type:'eventos', eventos: ligero, updated_at: _ahora()};
+        promesas.push(_upsert('orders', {id: _toUUID(EVENTOS_ID), data: dataEv, status:'eventos', updated_at: _ahora()}).then(function(ok){ if(ok) _ultimoHashSubido['eventos']=hhEv; return ok; }));
+      }
+    }
+    if(promesas.length===0){ _subiendo=false; return Promise.resolve(false); }
+    return Promise.all(promesas).then(function(){ _subiendo=false; try{ _ultimoSnapLocal=(localStorage.getItem('checking_orders')||'')+'|'+(localStorage.getItem('checktivas')||'')+'|'+(localStorage.getItem('checking_events')||''); }catch(e){} return true; }).catch(function(){ _subiendo=false; return false; });
+  }
+  function _bajar(){
+    if(_bajando) return Promise.resolve(false);
+    try{ if(typeof navigator!=='undefined' && navigator.onLine===false) return Promise.resolve(false); }catch(e){}
+    _bajando=true;
+    var h=_headers(false);
+    var pO=fetch(SUPABASE_URL+'/rest/v1/orders?select=*&order=updated_at.desc&limit=500', {headers:h}).then(function(r){ return r.ok?r.json():[]; }).catch(function(){ return []; });
+    var pT=fetch(SUPABASE_URL+'/rest/v1/tickets?select=*&order=updated_at.desc&limit=1000', {headers:h}).then(function(r){ return r.ok?r.json():[]; }).catch(function(){ return []; });
+    return Promise.all([pO,pT]).then(function(res){
+      _bajando=false;
+      var filasO=res[0]||[], filasT=res[1]||[];
+      var nubeOrdenes=[], nubeEventos=null;
+      filasO.forEach(function(row){
+        var d=row.data||null; if(!d || typeof d!=='object') return;
+        if(d.id===EVENTOS_ID || d.type==='eventos'){ nubeEventos=d.eventos||d.eventos_publicos||[]; return; }
+        var o=Object.assign({}, d); if(row.status && row.status!=='eventos') o.status=row.status;
+        if(_idOrden(o)) nubeOrdenes.push(o);
+      });
+      var nubeBoletas=[];
+      filasT.forEach(function(row){
+        var d=row.data||null; if(!d || typeof d!=='object') return;
+        var b=Object.assign({}, d); if(row.status) b.status=row.status; if(row.qr_data) b.qrData=row.qr_data;
+        if(_idBoleta(b)) nubeBoletas.push(b);
+      });
+      // --- EVENTOS: EL PRECIO Y EL EVENTO DEL ADMIN MANDAN ---
+      if(nubeEventos && Array.isArray(nubeEventos) && nubeEventos.length>0){
+        try{
+          var localEv=_leerEventos();
+          var hashNube=_hashEventosLigeros(nubeEventos);
+          var hashLocal=_hashEventosLigeros(localEv);
+          if(hashNube!==hashLocal){
+            // Si eres admin y acabas de editar hace menos de 5s, no pisarte
+            var puedeAplicar=true;
+            // Para admin, mezclar: no borrar sus locales, solo agregar los que falten de la nube (por si otro admin publico)
+            // Para comprador, la nube manda: usar mezcla que respeta foto local completa pero toma todo lo demas de la nube
+            var mezcladoEv=_mezclarEventos(localEv, nubeEventos);
+            _escribir('checking_events', mezcladoEv);
+            _ultimoHashSubido['eventos']=hashNube;
+            if(!_isAdmin()){
+              // COMPRADOR: recargar para que React muestre el evento nuevo. Permitir recargar varias veces si el hash cambio, pero no en bucle con el mismo hash.
+              try{
+                var ultimoRecargado='';
+                try{ ultimoRecargado=sessionStorage.getItem('checktiva_v21_ultima_recarga_eventos')||''; }catch(e){}
+                var ahoraMs=Date.now();
+                if(hashNube!==ultimoRecargado && (ahoraMs-_ultimaRecargaEventos)>5000){
+                  _ultimaRecargaEventos=ahoraMs;
+                  if(_estaEnCompraOTecleando()){
+                    _mostrarBotonNuevoEvento();
+                    _toast('↻ Nuevo evento del administrador, toca el botón dorado para verlo');
+                  } else {
+                    try{ sessionStorage.setItem('checktiva_v21_ultima_recarga_eventos', hashNube); }catch(e){}
+                    _toast('↻ Nuevo evento del administrador, actualizando...');
+                    setTimeout(function(){ try{ location.reload(); }catch(e){} }, 1200);
+                  }
+                } else if(hashNube!==ultimoRecargado){
+                  // Ya recargamos hace menos de 5s, mostrar boton para que el usuario lo toque cuando quiera
+                  _mostrarBotonNuevoEvento();
+                }
+              }catch(e){}
+            }
+          }
+        }catch(e){}
+      }
+      if(nubeOrdenes.length>0 || filasO.length>0){
+        try{
+          var localO=_leer('checking_orders');
+          var antes={}; localO.forEach(function(o){ antes[_idOrden(o)]=o; });
+          var mapa={}, orden=[];
+          function ponerO(o){
+            var id=_idOrden(o); if(!id) return;
+            if(!mapa[id]){ mapa[id]=o; orden.push(id); return; }
+            var viejo=mapa[id];
+            if(_esValidado(o) && !_esValidado(viejo)) mapa[id]=o;
+            else if(!_esValidado(o) && _esValidado(viejo)){ }
+            else{
+              try{
+                var tm={}; (viejo.tickets||[]).forEach(function(tt){ tm[String(tt.id||'')]=tt; });
+                (o.tickets||[]).forEach(function(tt){ var tid=String(tt.id||''); if(!tm[tid]) tm[tid]=tt; else if(tt.qrData && !tm[tid].qrData) tm[tid]=Object.assign({}, tm[tid], tt); });
+                var m=Object.assign({}, viejo, o); m.tickets=Object.keys(tm).map(function(k){ return tm[k]; });
+                if(_esValidado(o) || _esValidado(viejo)){ m.status='pagado_confirmado'; m.qrGenerated=true; }
+                if(viejo.comprobanteData && !m.comprobanteData) m.comprobanteData=viejo.comprobanteData;
+                mapa[id]=m;
+              }catch(e){ mapa[id]=o; }
+            }
+          }
+          localO.forEach(ponerO); nubeOrdenes.forEach(ponerO);
+          var mezclado=orden.map(function(id){ return mapa[id]; });
+          if(!_primeraBajadaLista){
+            // V21 VERIFICADO: si el pendiente es reciente (menos de 3 min), NO marcarlo como visto, para que si suene y salga banner aunque acabas de abrir la pagina. Solo los viejos se marcan como vistos.
+            mezclado.forEach(function(o){
+              var id=_idOrden(o); if(!id || !_esPendiente(o)) return;
+              try{
+                var creado = 0;
+                try{ creado = new Date(o.createdAt || o.fecha || 0).getTime(); }catch(e){}
+                var edad = creado ? (Date.now() - creado) : 999999999;
+                if(edad > 180000) _vistosPendientes[id]=true;
+                else {
+                  // Reciente: no marcar, dejar que la proxima bajada lo notifique. Si es la primera bajada y ya es admin, notificar de una vez
+                  if(_isAdmin()) setTimeout(function(){ _notificarNuevaCompra(o); }, 800);
+                  else _vistosPendientes[id]=true;
+                }
+              }catch(e){ _vistosPendientes[id]=true; }
+            });
+          } else {
+            if(_isAdmin()){ mezclado.forEach(function(o){ var id=_idOrden(o); if(id && _esPendiente(o) && !_vistosPendientes[id]) _notificarNuevaCompra(o); }); }
+            if(!_isAdmin()){ mezclado.forEach(function(o){ var id=_idOrden(o); var ant=antes[id]; if(ant && _esPendiente(ant) && _esValidado(o)) _notificarValidadoAlComprador(o); }); }
+          }
+          if(JSON.stringify(mezclado)!==JSON.stringify(localO)) _escribir('checking_orders', mezclado);
+          try{ mezclado.forEach(function(o){ var id=_idOrden(o); if(id) _ultimoHashSubido['orden:'+id]=_hash(JSON.stringify(o)); }); }catch(e){}
+          _actualizarBadgePuente();
+        }catch(e){}
+      }
+      if(nubeBoletas.length>0){
+        try{
+          var localB=_leer('checktivas');
+          var mapaB={}, ordenB=[];
+          function ponerB(b){
+            var id=_idBoleta(b); if(!id) return;
+            if(!mapaB[id]){ mapaB[id]=b; ordenB.push(id); return; }
+            var viejo=mapaB[id];
+            if(_esValidado(b) && !_esValidado(viejo)) mapaB[id]=b;
+            else if(b.qrData && !viejo.qrData) mapaB[id]=Object.assign({}, viejo, b);
+          }
+          localB.forEach(ponerB); nubeBoletas.forEach(ponerB);
+          var mezcladoB=ordenB.map(function(id){ return mapaB[id]; });
+          if(JSON.stringify(mezcladoB)!==JSON.stringify(localB)) _escribir('checktivas', mezcladoB);
+          try{ mezcladoB.forEach(function(b){ var id=_idBoleta(b); if(id) _ultimoHashSubido['boleta:'+id]=_hash(JSON.stringify(b)); }); }catch(e){}
+        }catch(e){}
+      }
+      _primeraBajadaLista=true;
+      _mostrarDiag();
+      return true;
+    }).catch(function(){ _bajando=false; return false; });
+  }
+  function _conectarRealtime(){
+    try{
+      if(!window.supabase || !window.supabase.createClient) return;
+      if(_clienteRealtime) return;
+      _clienteRealtime=window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {auth:{persistSession:false, autoRefreshToken:false, detectSessionInUrl:false}});
+      _clienteRealtime.channel('checktiva-v21-tiempo-real')
+        .on('postgres_changes', {event:'*', schema:'public', table:'orders'}, function(){ setTimeout(_bajar, 300); })
+        .on('postgres_changes', {event:'*', schema:'public', table:'tickets'}, function(){ setTimeout(_bajar, 300); })
+        .subscribe(function(){});
+    }catch(e){}
+  }
+  try{ _ultimoSnapLocal=(localStorage.getItem('checking_orders')||'')+'|'+(localStorage.getItem('checktivas')||'')+'|'+(localStorage.getItem('checking_events')||''); }catch(e){}
+  setInterval(function(){
+    try{
+      var ahora=(localStorage.getItem('checking_orders')||'')+'|'+(localStorage.getItem('checktivas')||'')+'|'+(localStorage.getItem('checking_events')||'');
+      if(ahora!==_ultimoSnapLocal){ _ultimoSnapLocal=ahora; _subir(); }
+    }catch(e){}
+  }, 1000);
+  setInterval(function(){ _bajar(); }, 2500);
+  try{
+    document.addEventListener('click', function(e){
+      try{
+        var b=e.target && e.target.closest ? e.target.closest('button') : null; if(!b) return;
+        var tx=String(b.textContent||'');
+        if(tx.indexOf('Comprar')!==-1 || tx.indexOf('Pagar')!==-1 || tx.indexOf('Confirmar')!==-1 || tx.indexOf('Validar')!==-1 || tx.indexOf('Aprobar')!==-1 || tx.indexOf('Registrar')!==-1 || tx.indexOf('Crear evento')!==-1 || tx.indexOf('Publicar')!==-1 || tx.indexOf('Guardar')!==-1 || tx.indexOf('Crear')!==-1 || tx.indexOf('Publicar Evento')!==-1 || tx.indexOf('Actualizar Evento')!==-1){
+          setTimeout(_subir, 400); setTimeout(_subir, 1500); setTimeout(_bajar, 1200);
+        }
+      }catch(err){}
+    }, true);
+    window.addEventListener('online', function(){ _subir(); setTimeout(_bajar, 800); });
+    window.addEventListener('storage', function(e){ if(e && (e.key==='checking_orders' || e.key==='checktivas' || e.key==='checking_events')){ setTimeout(_subir, 300); setTimeout(_bajar, 600); } });
+    document.addEventListener('visibilitychange', function(){ if(!document.hidden) setTimeout(_bajar, 400); });
+  }catch(e){}
+  setTimeout(function(){ _conectarRealtime(); _bajar().then(function(){ setTimeout(_subir, 800); }); }, 400);
+  window.CheckTivaV21={subir:_subir, bajar:_bajar, probarConexion:function(){ return _bajar(); }};
+  window.CheckTivaV18=window.CheckTivaV21;
+  console.log('V21 FINAL: evento del admin si aparece en el otro celular - solo Supabase, ligero, recarga por hash');
+})();
+</script>
+
 
 </body>
 </html>
