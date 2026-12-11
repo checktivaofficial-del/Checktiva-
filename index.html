@@ -16557,5 +16557,392 @@ let Na=P.useMemo(()=>{var __ALL__=[].concat(I||[],__CHK_IMGS__||[],__CHK_PAST_EV
 })();
 </script>
 
+
+<!-- V14: ARREGLO DEFINITIVO SINCRONIZACION + PRECIOS - Solo esto, no toca nada mas -->
+<script id="checktiva-v14-sync-definitivo">
+(function(){
+  if(window.__checktivaV14) return;
+  window.__checktivaV14 = true;
+  var SUPABASE_URL = 'https://ypjwzddddlinnrmtlgki.supabase.co';
+  var SUPABASE_KEY = 'sb_publishable_4zZ67hdGWK_HspMthhtPKg_ZuwbSvCD';
+  var EVENTOS_ID = 'CHECKTVIVA_EVENTOS_GLOBAL_V14';
+  var _cloudOrdersCache = {};
+  var _cloudEventsCache = null;
+  var _seenPendientes = null;
+  var _seenValidados = null;
+  var _escribiendoNube = false;
+  var _pendSubirOrdenes = false;
+  var _pendSubirEventos = false;
+  var _subiendo = false;
+  var _ultimoPushEventos = 0;
+
+  function _isAdmin(){ try{ return localStorage.getItem('checking_admin')==='true'; }catch(e){ return false; } }
+  function _leer(k){ try{ var a=JSON.parse(localStorage.getItem(k)||'[]'); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
+  function _leerEventos(){ try{ var a=JSON.parse(localStorage.getItem('checking_events')||'[]'); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
+  function _idOrden(o){ try{ return String((o && (o.id || o.orderId || o.ordenId))||''); }catch(e){ return ''; } }
+  function _esValidado(o){ var s=String((o && (o.status || o.estado))||'').toLowerCase(); return s.indexOf('pagado')!==-1 || s.indexOf('validado')!==-1 || s.indexOf('confirmado')!==-1 || !!(o && o.qrGenerated); }
+  function _esPendiente(o){ var s=String((o && (o.status || o.estado))||'').toLowerCase(); if(s.indexOf('pendiente')!==-1) return true; if(s.indexOf('pending')!==-1) return true; if(!_esValidado(o)) return true; return false; }
+  function _fecha(o){ return new Date(o.validatedAt || o.updatedAt || o.createdAt || 0).getTime() || 0; }
+
+  function _limpiarOrden(o){
+    try{
+      var c = JSON.parse(JSON.stringify(o));
+      if(c.comprobanteData && String(c.comprobanteData).length>120000){ c.tieneComprobante=true; c.comprobanteData=null; c.comprobanteGrande=true; }
+      if(c.comprobante && String(c.comprobante).length>120000){ c.comprobante=null; }
+      if(c.tickets){ c.tickets.forEach(function(tk){ if(tk.comprobanteData && String(tk.comprobanteData).length>120000){ tk.tieneComprobante=true; tk.comprobanteData=null; } if(tk.comprobante && String(tk.comprobante).length>120000){ tk.comprobante=null; } }); }
+      return c;
+    }catch(e){ return o; }
+  }
+  function _limpiarEvento(e){
+    try{
+      var c = JSON.parse(JSON.stringify(e));
+      if(c.image && String(c.image).indexOf('data:image')===0 && String(c.image).length>150000){ c.image=''; }
+      if(c.images && Array.isArray(c.images)){
+        c.images = c.images.filter(function(im){ var d = im && (im.data || im); return !(typeof d==='string' && d.indexOf('data:image')===0 && d.length>150000); });
+      }
+      if(!c.updatedAt) c.updatedAt = new Date().toISOString();
+      return c;
+    }catch(e){ return e; }
+  }
+  function _mezclarOrdenes(local, nube){
+    var mapa={}, orden=[];
+    function poner(o){
+      var id=_idOrden(o); if(!id) return;
+      if(!mapa[id]){ mapa[id]=o; orden.push(id); return; }
+      var viejo=mapa[id];
+      var viejoVal=_esValidado(viejo), nuevoVal=_esValidado(o);
+      if(nuevoVal && !viejoVal){ mapa[id]=o; return; }
+      if(!nuevoVal && viejoVal) return;
+      if(_fecha(o) >= _fecha(viejo)){
+        try{
+          var tm={}; (viejo.tickets||[]).forEach(function(tt){ tm[String(tt.id||'')]=tt; });
+          (o.tickets||[]).forEach(function(tt){ var tid=String(tt.id||''); if(!tm[tid]) tm[tid]=tt; else { var f=Object.assign({}, tm[tid], tt); if(tt.qrData) f.qrData=tt.qrData; if(tt.qrGenerated) f.qrGenerated=true; if(tt.status) f.status=tt.status; tm[tid]=f; } });
+          var merged=Object.assign({}, viejo, o); merged.tickets=Object.keys(tm).map(function(k){ return tm[k]; }); mapa[id]=merged;
+        }catch(e){ mapa[id]=o; }
+      }
+    }
+    (local||[]).forEach(poner); (nube||[]).forEach(poner);
+    return orden.map(function(k){ return mapa[k]; });
+  }
+  function _headers(json){ var h={'apikey':SUPABASE_KEY,'Authorization':'Bearer '+SUPABASE_KEY}; if(json) h['Content-Type']='application/json'; return h; }
+  function _upsert(tabla, fila){
+    var url=SUPABASE_URL+'/rest/v1/'+tabla+'?on_conflict=id';
+    var h=_headers(true); h['Prefer']='resolution=merge-duplicates,return=minimal';
+    return fetch(url,{method:'POST',headers:h,body:JSON.stringify(fila)}).then(function(res){
+      if(res.ok) return true;
+      return res.text().then(function(txt){
+        if(txt && (txt.indexOf('column')!==-1 || txt.indexOf('Could not find')!==-1 || txt.indexOf('PGRST')!==-1)){
+          var minimo={id:fila.id, data:fila.data};
+          return fetch(url,{method:'POST',headers:h,body:JSON.stringify(minimo)}).then(function(r2){ return r2.ok; }).catch(function(){ return false; });
+        }
+        return false;
+      });
+    }).catch(function(){ return false; });
+  }
+  function _orderToRow(o){
+    var buyer=o.buyer||{};
+    var total=o.total; if(total==null) total=0;
+    return { id:_idOrden(o), status:o.status||o.estado||'pendiente', buyer_name:buyer.name||o.buyerName||'', buyer_email:buyer.email||o.buyerEmail||o.email||'', buyer_phone:buyer.phone||o.buyerPhone||o.phone||'', event_title:o.eventTitle||o.evento||'', total:(typeof total==='number'?total:(parseFloat(String(total||'').replace(/[^0-9.-]/g,''))||0)), data:_limpiarOrden(o), updated_at:new Date().toISOString() };
+  }
+  function _ticketToRow(b, padre){
+    var att=b.attendee||{};
+    return { id:String(b.id||b.ticketId||('T-'+Date.now())), order_id:String(b.orderId||b.ordenId||(padre&&_idOrden(padre))||''), status:b.status||b.estado||(padre&&(padre.status||padre.estado))||'pendiente', event_title:b.eventTitle||(padre&&(padre.eventTitle||padre.evento))||'', attendee_name:att.name||b.attendeeName||'', qr_data:b.qrData||b.qr||'', data:_limpiarOrden(b), updated_at:new Date().toISOString() };
+  }
+
+  // ---- INTERCEPTOR DEFINITIVO: evita que React pise lo que bajo de la nube ----
+  try{ try{ delete localStorage.setItem; }catch(e){} }catch(e){}
+  try{
+    var _origProtoSet = Storage.prototype.setItem;
+    var _origProtoGet = Storage.prototype.getItem;
+    if(!Storage.prototype.__checktivaV14){
+      Storage.prototype.__checktivaV14 = true;
+      Storage.prototype.setItem = function(k, v){
+        try{
+          if(_escribiendoNube){ return _origProtoSet.call(this, k, v); }
+          if(k==='checking_orders'){
+            try{
+              var nuevo=JSON.parse(v);
+              var actualStr=_origProtoGet.call(this, k);
+              var actual=actualStr?JSON.parse(actualStr):[];
+              var mezclado=_mezclarOrdenes(actual, nuevo);
+              var nubeArr=Object.keys(_cloudOrdersCache).map(function(id){ return _cloudOrdersCache[id]; });
+              if(nubeArr.length) mezclado=_mezclarOrdenes(mezclado, nubeArr);
+              v=JSON.stringify(mezclado);
+              _pendSubirOrdenes=true;
+            }catch(e){}
+          } else if(k==='checktivas'){
+            try{
+              var nuevoT=JSON.parse(v);
+              var actualTStr=_origProtoGet.call(this, k);
+              var actualT=actualTStr?JSON.parse(actualTStr):[];
+              var mapa={};
+              function ponerT(b){ var id=String(b.id||b.ticketId||''); if(!id) return; if(!mapa[id]){ mapa[id]=b; return; } var viejo=mapa[id]; var vVal=String(viejo.status||'').toLowerCase().indexOf('validado')!==-1 || String(viejo.status||'').toLowerCase().indexOf('pagado')!==-1 || !!viejo.qrGenerated; var nVal=String(b.status||'').toLowerCase().indexOf('validado')!==-1 || String(b.status||'').toLowerCase().indexOf('pagado')!==-1 || !!b.qrGenerated; if(nVal && !vVal) mapa[id]=b; else if(!nVal && vVal){} else if(b.qrData && !viejo.qrData) mapa[id]=Object.assign({}, viejo, b); else mapa[id]=b; }
+              actualT.forEach(ponerT); nuevoT.forEach(ponerT);
+              v=JSON.stringify(Object.keys(mapa).map(function(kk){ return mapa[kk]; }));
+              _pendSubirOrdenes=true;
+            }catch(e){}
+          } else if(k==='checking_events'){
+            try{
+              var nuevoE=JSON.parse(v);
+              if(!_isAdmin()){
+                if(_cloudEventsCache && _cloudEventsCache.eventos && _cloudEventsCache.eventos.length>0){
+                  var esDemo = nuevoE.length>0 && nuevoE.every(function(ev){ return !ev.updatedAt && (String(ev.id)==='1' || String(ev.id)==='3' || String(ev.id)==='4'); });
+                  if(esDemo){
+                    v=JSON.stringify(_cloudEventsCache.eventos);
+                    return _origProtoSet.call(this, k, v);
+                  }
+                  var nubeAt=new Date(_cloudEventsCache.updatedAt||0).getTime()||0;
+                  var nuevoAt=0; nuevoE.forEach(function(ev){ var tt=new Date(ev.updatedAt||0).getTime()||0; if(tt>nuevoAt) nuevoAt=tt; });
+                  if(nubeAt > nuevoAt){
+                    var locStr=_origProtoGet.call(this, k);
+                    var locArr=locStr?JSON.parse(locStr):[];
+                    var nubeEv=_cloudEventsCache.eventos.map(function(ce){
+                      var copia=JSON.parse(JSON.stringify(ce));
+                      if((!copia.image || copia.image==='') && locArr.length){
+                        var loc=locArr.find(function(le){ return String(le.id)===String(copia.id); });
+                        if(loc && loc.image) copia.image=loc.image;
+                        if(loc && loc.images) copia.images=loc.images;
+                      }
+                      return copia;
+                    });
+                    v=JSON.stringify(nubeEv);
+                    return _origProtoSet.call(this, k, v);
+                  }
+                }
+              } else {
+                nuevoE.forEach(function(ev){ if(!ev.updatedAt) ev.updatedAt=new Date().toISOString(); });
+                v=JSON.stringify(nuevoE);
+                _pendSubirEventos=true;
+              }
+            }catch(e){}
+          }
+        }catch(e){}
+        return _origProtoSet.call(this, k, v);
+      };
+    }
+  }catch(e){}
+
+  function _escribirNube(k, arr){
+    _escribiendoNube=true;
+    try{ localStorage.setItem(k, JSON.stringify(arr)); }catch(e){}
+    _escribiendoNube=false;
+  }
+
+  // ---- AVISOS ----
+  function _mostrarAvisoPuente(n){
+    try{
+      var ex=document.getElementById('checktiva-aviso-puente-v14'); if(ex) ex.remove();
+      var d=document.createElement('div'); d.id='checktiva-aviso-puente-v14';
+      d.style.cssText='position:fixed;top:70px;left:50%;transform:translateX(-50%);z-index:999999;background:#FFD700;color:#000;padding:12px 16px;border-radius:999px;font-weight:900;font-size:12px;box-shadow:0 10px 30px rgba(0,0,0,0.5);cursor:pointer;max-width:92vw;text-align:center';
+      d.textContent='🌉 Puente: '+n+' compra(s) nueva(s) en Pendientes • Toca para validar';
+      d.onclick=function(){ try{ d.remove(); }catch(e){} try{ if(window.checktivaAbrirPuenteAdmin) window.checktivaAbrirPuenteAdmin(); else { var b=document.getElementById('btn-puente-barrita'); if(b) b.click(); } }catch(e){} };
+      document.body.appendChild(d);
+      try{ if(navigator.vibrate) navigator.vibrate([200,100,200]); }catch(e){}
+      setTimeout(function(){ try{ d.remove(); }catch(e){} }, 20000);
+    }catch(e){}
+  }
+  function _mostrarAvisoQR(){
+    try{
+      var ex=document.getElementById('checktiva-aviso-qr-v14'); if(ex) return;
+      var d=document.createElement('div'); d.id='checktiva-aviso-qr-v14';
+      d.style.cssText='position:fixed;top:70px;left:50%;transform:translateX(-50%);z-index:999999;background:#00C853;color:#fff;padding:12px 16px;border-radius:999px;font-weight:900;font-size:12px;box-shadow:0 10px 30px rgba(0,0,0,0.5);cursor:pointer;max-width:92vw;text-align:center';
+      d.textContent='✅ Tu QR ya está activo • Toca para ver en Mis Tickets';
+      d.onclick=function(){ location.reload(); };
+      document.body.appendChild(d);
+      try{ if(navigator.vibrate) navigator.vibrate([200,100,200]); }catch(e){}
+      setTimeout(function(){ try{ d.remove(); }catch(e){} }, 20000);
+    }catch(e){}
+  }
+  function _mostrarAvisoPrecios(){
+    try{
+      var ex=document.getElementById('checktiva-aviso-precios-v14'); if(ex) return;
+      var d=document.createElement('div'); d.id='checktiva-aviso-precios-v14';
+      d.style.cssText='position:fixed;top:70px;left:50%;transform:translateX(-50%);z-index:999999;background:#0E7CFF;color:#fff;padding:12px 16px;border-radius:999px;font-weight:900;font-size:12px;box-shadow:0 10px 30px rgba(0,0,0,0.5);cursor:pointer;max-width:92vw;text-align:center';
+      d.textContent='💰 Precios actualizados • Toca para ver';
+      d.onclick=function(){ location.reload(); };
+      document.body.appendChild(d);
+      setTimeout(function(){ try{ d.remove(); }catch(e){} }, 20000);
+    }catch(e){}
+  }
+
+  // ---- SUBIR ----
+  function _subirOrdenes(){
+    if(_subiendo) return Promise.resolve(false);
+    var ordenes=_leer('checking_orders');
+    var boletas=_leer('checktivas');
+    if(ordenes.length===0 && boletas.length===0) return Promise.resolve(false);
+    _subiendo=true;
+    var promesas=[];
+    ordenes.forEach(function(o){ if(_idOrden(o)) promesas.push(_upsert('orders', _orderToRow(o))); });
+    var porOrden={}; ordenes.forEach(function(o){ porOrden[_idOrden(o)]=o; });
+    var mapaB={}; boletas.forEach(function(b){ var id=String(b.id||''); if(id) mapaB[id]=b; });
+    ordenes.forEach(function(o){ (o.tickets||[]).forEach(function(b){ var id=String(b.id||''); if(id && !mapaB[id]) mapaB[id]=b; }); });
+    Object.keys(mapaB).forEach(function(k){ var b=mapaB[k]; var padre=porOrden[String(b.orderId||b.ordenId||'')]||null; promesas.push(_upsert('tickets', _ticketToRow(b, padre))); });
+    return Promise.all(promesas).then(function(){ _subiendo=false; return true; }).catch(function(){ _subiendo=false; return false; });
+  }
+  function _subirEventos(){
+    if(!_isAdmin()) return Promise.resolve(false);
+    var evs=_leerEventos(); if(evs.length===0) return Promise.resolve(false);
+    var ahora=new Date().toISOString();
+    if(Date.now()-_ultimoPushEventos < 2000) return Promise.resolve(false);
+    _ultimoPushEventos=Date.now();
+    var limpios=evs.map(_limpiarEvento);
+    var fila={ id:EVENTOS_ID, status:'eventos', buyer_name:'admin', buyer_email:'', buyer_phone:'', event_title:'EVENTOS', total:0, data:{tipo:'eventos', eventos:limpios, updatedAt:ahora, admin:true}, updated_at:ahora };
+    return _upsert('orders', fila);
+  }
+
+  // ---- BAJAR ----
+  function _bajarTodo(){
+    try{ if(typeof navigator!=='undefined' && navigator.onLine===false) return Promise.resolve(false); }catch(e){}
+    var h=_headers(false);
+    var pOrdenes=fetch(SUPABASE_URL+'/rest/v1/orders?select=*&order=updated_at.desc&limit=200',{headers:h}).then(function(r){ if(!r.ok) throw new Error('no ok'); return r.json(); }).catch(function(){ return fetch(SUPABASE_URL+'/rest/v1/orders?select=*&order=created_at.desc&limit=200',{headers:h}).then(function(r){ return r.ok?r.json():[]; }).catch(function(){ return []; }); });
+    var pBoletas=fetch(SUPABASE_URL+'/rest/v1/tickets?select=*&order=updated_at.desc&limit=500',{headers:h}).then(function(r){ return r.ok?r.json():[]; }).catch(function(){ return []; });
+    return Promise.all([pOrdenes, pBoletas]).then(function(res){
+      var filasO=res[0]||[], filasB=res[1]||[];
+      // Eventos
+      var filaEv=null; var filasOrdenesReales=[];
+      filasO.forEach(function(row){ if(String(row.id)===EVENTOS_ID) filaEv=row; else filasOrdenesReales.push(row); });
+      if(filaEv && filaEv.data && filaEv.data.eventos && Array.isArray(filaEv.data.eventos)){
+        var nubeEv=filaEv.data;
+        var nubeAt=new Date(nubeEv.updatedAt||0).getTime()||0;
+        var localEv=_leerEventos();
+        var localAt=0; localEv.forEach(function(ev){ var tt=new Date(ev.updatedAt||0).getTime()||0; if(tt>localAt) localAt=tt; });
+        var esPrimeraVez = (_cloudEventsCache===null);
+        _cloudEventsCache=nubeEv;
+        if(!_isAdmin() && nubeAt>localAt){
+          var antesPrecios=JSON.stringify(localEv.map(function(ev){ return {id:ev.id, cats:(ev.ticketCategories||[]).map(function(c){ return c.id+':'+c.price; })}; }));
+          var nuevosEv=nubeEv.eventos.map(function(ce){
+            var copia=JSON.parse(JSON.stringify(ce));
+            if((!copia.image || copia.image==='') && localEv.length){
+              var loc=localEv.find(function(le){ return String(le.id)===String(copia.id); });
+              if(loc && loc.image) copia.image=loc.image;
+              if(loc && loc.images) copia.images=loc.images;
+            }
+            return copia;
+          });
+          _escribirNube('checking_events', nuevosEv);
+          var despuesPrecios=JSON.stringify(nuevosEv.map(function(ev){ return {id:ev.id, cats:(ev.ticketCategories||[]).map(function(c){ return c.id+':'+c.price; })}; }));
+          if(!esPrimeraVez && antesPrecios!==despuesPrecios){
+            _mostrarAvisoPrecios();
+          }
+        } else if(_isAdmin()){
+          // Admin tambien guarda la nube como respaldo, pero no pisa sus eventos locales si son mas nuevos
+          if(nubeAt>localAt){
+            _escribirNube('checking_events', nubeEv.eventos);
+          }
+        }
+      }
+      // Ordenes
+      if(filasOrdenesReales.length>0){
+        var nubeO=[];
+        filasOrdenesReales.forEach(function(row){
+          try{
+            var ord=null;
+            if(row.data && typeof row.data==='object' && row.data.id){ ord=Object.assign({}, row.data); if(row.status) ord.status=row.status; }
+            else if(row.id){ ord={id:row.id, status:row.status||'pendiente', buyer:{name:row.buyer_name||'', email:row.buyer_email||'', phone:row.buyer_phone||''}, eventTitle:row.event_title||'', total:row.total||0}; }
+            if(ord && _idOrden(ord)) nubeO.push(ord);
+          }catch(e){}
+        });
+        nubeO.forEach(function(o){ _cloudOrdersCache[_idOrden(o)]=o; });
+        var localO=_leer('checking_orders');
+        var antesMap={}; localO.forEach(function(o){ antesMap[_idOrden(o)]=String(o.status||'')+'|'+(!!o.qrGenerated); });
+        var mezclado=_mezclarOrdenes(localO, nubeO);
+        if(JSON.stringify(mezclado)!==JSON.stringify(localO)){
+          _escribirNube('checking_orders', mezclado);
+          // Notificaciones
+          try{
+            var ahoraPend=mezclado.filter(_esPendiente).map(_idOrden);
+            var ahoraVal=mezclado.filter(_esValidado).map(_idOrden);
+            if(_seenPendientes===null){
+              _seenPendientes={}; ahoraPend.forEach(function(id){ _seenPendientes[id]=true; });
+              _seenValidados={}; ahoraVal.forEach(function(id){ _seenValidados[id]=true; });
+            } else {
+              var nuevosPend=ahoraPend.filter(function(id){ return !_seenPendientes[id]; });
+              if(nuevosPend.length>0 && _isAdmin()){
+                _mostrarAvisoPuente(nuevosPend.length);
+                nuevosPend.forEach(function(id){ _seenPendientes[id]=true; });
+              }
+              var nuevosVal=ahoraVal.filter(function(id){ return !_seenValidados[id]; });
+              if(nuevosVal.length>0){
+                var miEmail=''; try{ var u=JSON.parse(localStorage.getItem('checking_user')||'null'); if(u && u.email) miEmail=String(u.email).toLowerCase(); }catch(e){}
+                var esMio=nuevosVal.some(function(id){
+                  var o=mezclado.find(function(x){ return _idOrden(x)===id; });
+                  if(!o) return false;
+                  var em=String((o.buyer&&o.buyer.email)||o.buyerEmail||o.email||'').toLowerCase();
+                  if(miEmail && em===miEmail) return true;
+                  if(antesMap[id] && antesMap[id].indexOf('pagado')===-1 && antesMap[id].indexOf('validado')===-1) return true;
+                  return false;
+                });
+                if(esMio && !_isAdmin()){
+                  _mostrarAvisoQR();
+                }
+                nuevosVal.forEach(function(id){ _seenValidados[id]=true; });
+              }
+              ahoraPend.forEach(function(id){ _seenPendientes[id]=true; });
+              ahoraVal.forEach(function(id){ _seenValidados[id]=true; });
+            }
+          }catch(e){}
+        } else {
+          if(_seenPendientes===null){
+            _seenPendientes={}; localO.filter(_esPendiente).forEach(function(o){ _seenPendientes[_idOrden(o)]=true; });
+            _seenValidados={}; localO.filter(_esValidado).forEach(function(o){ _seenValidados[_idOrden(o)]=true; });
+          }
+        }
+      }
+      // Boletas
+      if(filasB.length>0){
+        var nubeB=[];
+        filasB.forEach(function(row){
+          try{
+            var b=null;
+            if(row.data && typeof row.data==='object' && row.data.id){ b=Object.assign({}, row.data); if(row.status) b.status=row.status; if(row.qr_data) b.qrData=row.qr_data; }
+            else if(row.id){ b={id:row.id, orderId:row.order_id||'', status:row.status||'pendiente', qrData:row.qr_data||''}; }
+            if(b && String(b.id||'')) nubeB.push(b);
+          }catch(e){}
+        });
+        if(nubeB.length>0){
+          var localB=_leer('checktivas');
+          var mapaB={};
+          function ponerB(bb){ var id=String(bb.id||''); if(!id) return; if(!mapaB[id]){ mapaB[id]=bb; return; } var viejo=mapaB[id]; var vVal=String(viejo.status||'').toLowerCase().indexOf('validado')!==-1 || String(viejo.status||'').toLowerCase().indexOf('pagado')!==-1 || !!viejo.qrGenerated; var nVal=String(bb.status||'').toLowerCase().indexOf('validado')!==-1 || String(bb.status||'').toLowerCase().indexOf('pagado')!==-1 || !!bb.qrGenerated; if(nVal && !vVal) mapaB[id]=bb; else if(!nVal && vVal){} else if(bb.qrData && !viejo.qrData) mapaB[id]=Object.assign({}, viejo, bb); else mapaB[id]=bb; }
+          localB.forEach(ponerB); nubeB.forEach(ponerB);
+          var mezcladoB=Object.keys(mapaB).map(function(k){ return mapaB[k]; });
+          if(JSON.stringify(mezcladoB)!==JSON.stringify(localB)){
+            _escribirNube('checktivas', mezcladoB);
+          }
+        }
+      }
+      return true;
+    }).catch(function(){ return false; });
+  }
+
+  // ---- LOOPS ----
+  setInterval(function(){ _bajarTodo(); }, 3000);
+  setInterval(function(){
+    try{
+      if(_pendSubirOrdenes){ _pendSubirOrdenes=false; _subirOrdenes(); }
+      if(_pendSubirEventos){ _pendSubirEventos=false; _subirEventos(); }
+    }catch(e){}
+  }, 2000);
+  try{
+    document.addEventListener('click', function(e){
+      try{
+        var b=e.target && e.target.closest ? e.target.closest('button') : null; if(!b) return;
+        var tx=String(b.textContent||'');
+        if(tx.indexOf('Comprar')!==-1 || tx.indexOf('Pagar')!==-1 || tx.indexOf('Confirmar')!==-1 || tx.indexOf('Validar')!==-1 || tx.indexOf('Aprobar')!==-1 || tx.indexOf('Registrar')!==-1 || tx.indexOf('Crear evento')!==-1 || tx.indexOf('Publicar')!==-1 || tx.indexOf('Guardar')!==-1){
+          setTimeout(function(){ _subirOrdenes(); if(_isAdmin()) _subirEventos(); }, 600);
+          setTimeout(function(){ _subirOrdenes(); if(_isAdmin()) _subirEventos(); }, 2500);
+          setTimeout(function(){ _bajarTodo(); }, 1500);
+        }
+      }catch(err){}
+    }, true);
+    window.addEventListener('online', function(){ _subirOrdenes(); if(_isAdmin()) _subirEventos(); setTimeout(_bajarTodo, 800); });
+    document.addEventListener('visibilitychange', function(){ if(!document.hidden) setTimeout(_bajarTodo, 500); });
+  }catch(e){}
+  setTimeout(function(){ _bajarTodo(); setTimeout(function(){ _subirOrdenes(); if(_isAdmin()) _subirEventos(); }, 1200); }, 1000);
+  window.CheckTivaV14 = { subirOrdenes:_subirOrdenes, subirEventos:_subirEventos, bajar:_bajarTodo };
+  console.log('V14: sync definitivo - admin manda precios, compra llega a Puente, validado activa QR');
+})();
+</script>
+
 </body>
 </html>
